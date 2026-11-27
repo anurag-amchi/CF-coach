@@ -1,7 +1,7 @@
-"""Syncing a handle from the web: start it, run it after the response, report its state.
+"""Syncing a handle from the web: start it, run it in the worker, report its state.
 
 POST /api/users/{h}/sync  start_sync() takes the handle's lock and writes "queued";
-                          FastAPI runs run_sync() after the 202 reply has been sent
+                          the worker process (cf_coach/worker.py) runs run_sync()
 GET  /api/users/{h}/sync  sync_status(): the state in Redis, else what Postgres knows
 
 Two Redis keys per handle, lower-cased so "Tourist" and "tourist" share them:
@@ -12,9 +12,8 @@ Two Redis keys per handle, lower-cased so "Tourist" and "tourist" share them:
                    the lock, so a crash can't leave "running" forever; "done"/"error"
                    last a day.
 
-For now the job runs inside the API process (FastAPI BackgroundTasks). Slice 8 moves it
-to a separate worker with a queue, plus the daily problemset refresh.
-Design reasons: docs/decisions.md #59.
+The job runs in the worker process, taken from a Redis queue (slice 8a, #68).
+Design reasons: docs/decisions.md #59, #68.
 """
 
 import json
@@ -85,8 +84,8 @@ def cf_error_message(handle: str, e: CFError) -> str:
 
 
 def run_sync(r: redis.Redis, handle: str) -> None:
-    """The background job. It runs after the response is sent, when the request's DB
-    session is already closed, so every step opens its own session."""
+    """The job, run by the worker process: it has no request (and no request's DB
+    session), so every step opens its own session."""
     write_status(r, handle, "running")
     try:
         new = sync_steps(handle)

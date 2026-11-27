@@ -1,7 +1,7 @@
 """An agent run from the web: the background job, and its events in a Redis stream.
 
 POST /api/runs        start_run() takes the account's run lock, stores who owns the run;
-                      FastAPI runs run_job() after the 202 reply has been sent
+                      the worker process (cf_coach/worker.py) runs run_job()
 GET  .../events       event_frames() reads the run's stream and turns each entry into an
                       SSE frame, until a "done" or "error" event
 
@@ -34,8 +34,8 @@ import redis
 from sqlalchemy.orm import Session
 
 from cf_coach.api.contract import (
-    RUN_EVENT, AnswerEvent, DoneEvent, ErrorBody, ErrorEvent, PlanEvent, RunIn, StepEvent,
-    sse,
+    RUN_EVENT, AnswerEvent, DoneEvent, ErrorBody, ErrorEvent, PlanEvent, RunIn, RunOut,
+    StepEvent, sse,
 )
 
 log = logging.getLogger("cf_coach.api")
@@ -177,21 +177,49 @@ def done_outcome(kind: str, outcome: str, final_text: str | None) -> str:
     return outcome
 
 
+# ---------- the trace: a finished run, rebuilt from its agent_runs row ----------
+
+def final_text(messages: list[dict]) -> str | None:
+    """The model's last plain reply (no tool calls): a question's answer."""
+    for m in reversed(messages):
+        if m.get("role") == "assistant" and not m.get("tool_calls") and m.get("content"):
+            return m["content"]
+    return None
+
+
+def trace_out(run_id: str, kind: str, created_at, messages: list[dict], outcome: str,
+              input_tokens: int, output_tokens: int, latency_ms: int,
+              llm_calls: int) -> RunOut:
+    """The "how this plan was made" view, from the stored messages. The steps go through
+    the same StepTracker as the live stream, so the trace says exactly what the page saw
+    while it ran, also days later when Redis has long forgotten the run."""
+    steps: list[StepEvent] = []
+    tracker = StepTracker(steps.append)
+    for m in messages:
+        if m.get("role") in ("assistant", "tool"):
+            tracker.see(m)
+    done = DoneEvent(outcome=done_outcome(kind, outcome, final_text(messages)),
+                     steps=llm_calls, input_tokens=input_tokens,
+                     output_tokens=output_tokens, latency_ms=latency_ms)
+    return RunOut(id=run_id, kind=kind, created_at=created_at, steps=steps, done=done)
+
+
 # ---------- the job ----------
 
 def run_steps(r: redis.Redis, handle: str, body: RunIn, emit: Callable[[Event], None],
-              guest_id: str | None = None) -> None:
+              guest_id: str | None = None, run_id: str | None = None,
+              owner: str | None = None) -> None:
     """The real work, the same steps as the CLI minus the sync (the web syncs separately,
     and that sync refreshes tag_skills): parse the request -> run the agent -> log it to
     agent_runs -> emit the plan or the answer, then "done".
     guest_id set = a guest's run: save_plan writes to their Redis slot, not Postgres.
     Tests replace this function, so they need neither Groq nor Postgres."""
     from cf_coach.agent.llm import GroqLLM
-    from cf_coach.agent.loop import run_agent, save_run
-    from cf_coach.agent.request import plan_limits, read_request
-    from cf_coach.agent.tools import ToolContext
+    from cf_coach.agent.loop import MAX_RUN_TOKENS, run_agent, save_run
+    from cf_coach.agent.request import adjust_limits, plan_limits, read_request
+    from cf_coach.agent.tools import ToolContext, ToolError
     from cf_coach.api.guest import RedisPlanStore, load_guest_plan
-    from cf_coach.api.plans import guest_plan_out, plans_out
+    from cf_coach.api.plans import guest_plan_out, plans_out, read_plan
     from cf_coach.db.models import Plan
     from cf_coach.db.session import get_engine
 
@@ -199,15 +227,27 @@ def run_steps(r: redis.Redis, handle: str, body: RunIn, emit: Callable[[Event], 
         llm = GroqLLM()
         request, parsed = read_request(llm, session, body.request, body.hours,
                                        body.avoid_tags, body.difficulty)
-        # the page's button says what the user wants; it wins over the parser's guess
-        request = request.model_copy(update={"intent": body.kind})
+        current = None
+        if body.kind == "adjust":
+            # the plan to change, read fresh: it must still be this user's active plan
+            row = session.get(Plan, int(body.plan_id))
+            saved = (read_plan(row.constraints, row.items)
+                     if row and row.handle == handle and row.status == "active" else None)
+            if saved is None:
+                raise ToolError("that plan is no longer your current plan; reload the page")
+            old_constraints, current = saved
+            limits = adjust_limits(request, old_constraints)
+        else:
+            # the page's button says what the user wants; it wins over the parser's guess
+            limits = plan_limits(request.model_copy(update={"intent": body.kind}))
         store = RedisPlanStore(r, guest_id) if guest_id else None   # None = Postgres
         ctx = ToolContext(handle, session, datetime.now(timezone.utc), plan_store=store,
-                          **plan_limits(request))
-        result = run_agent(llm, ctx, body.request, on_message=StepTracker(emit).see)
+                          **limits)
+        result = run_agent(llm, ctx, body.request, on_message=StepTracker(emit).see,
+                           current_plan=current, max_tokens=MAX_RUN_TOKENS)
         result.input_tokens += parsed.input_tokens      # the run's cost includes the parse
         result.output_tokens += parsed.output_tokens
-        save_run(session, handle, result)
+        save_run(session, handle, result, web_run_id=run_id, owner=owner, kind=body.kind)
         if result.error:
             log.error("run for %s failed: %s", handle, result.error)
         if result.plan_id is not None and guest_id:
@@ -232,7 +272,7 @@ def run_job(r: redis.Redis, run_id: str, uid: str, handle: str, body: RunIn,
         push_event(r, run_id, event)
 
     try:
-        run_steps(r, handle, body, emit, guest_id)
+        run_steps(r, handle, body, emit, guest_id, run_id=run_id, owner=uid)
     except ToolError as e:               # e.g. an avoid tag that doesn't exist
         emit(ErrorEvent(error=ErrorBody(code="validation", message=str(e))))
     except Exception:

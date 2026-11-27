@@ -231,7 +231,8 @@ class AnswerEvent(Out):
 
 class DoneEvent(Out):
     type: Literal["done"] = "done"
-    outcome: Literal["saved", "answered", "no_plan", "max_steps", "error"]
+    # budget = the run hit its token ceiling (#74) before finishing
+    outcome: Literal["saved", "answered", "no_plan", "max_steps", "budget", "error"]
     steps: int
     input_tokens: int
     output_tokens: int
@@ -272,6 +273,11 @@ class BudgetOut(Out):
     used_tokens: int               # by everyone today
     cap_tokens: int
     guest_plans_left: int | None   # None for accounts
+
+
+class QuestionsOut(Out):
+    # The plan page's one-tap question chips; each is sent as a kind="question" run.
+    questions: list[str]
 
 
 # ---------- The endpoints ----------
@@ -318,6 +324,8 @@ ENDPOINTS = [
              "text/event-stream of RunEvent frames"),
     Endpoint("GET", "/api/runs/{run_id}", "guest_ok", None, RunOut, 200, "9", "the trace"),
     Endpoint("GET", "/api/budget", "public", None, BudgetOut, 200, "9"),
+    Endpoint("GET", "/api/questions", "public", None, QuestionsOut, 200, "9",
+             "the question chips"),
 ]
 
 

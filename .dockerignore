@@ -1,0 +1,13 @@
+# Files Docker never copies into the image (like .gitignore, but for `docker build`).
+# Secrets first: an image can be shared or pushed, and anything copied in stays in it.
+.env
+# Rebuilt inside the image, or not needed there
+.venv/
+**/__pycache__/
+.git/
+frontend/
+notebooks/
+docs/
+CLAUDE.md
+evals/results/
+.pytest_cache/

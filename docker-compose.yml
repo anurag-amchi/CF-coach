@@ -1,5 +1,6 @@
-# Local development infrastructure: Postgres + Redis.
-# The Python code runs on your machine (uv run ...) and connects through the ports below.
+# Postgres + Redis for local development, plus the API + worker under the "app" profile.
+# Without the profile, the Python code runs on your machine (uv run ...) and connects
+# through the ports below.
 #
 #   docker compose up -d      start both in the background
 #   docker compose ps         status (should say "healthy")
@@ -33,6 +34,52 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # ---------- the app itself (slice 8c, decision #70) ----------
+  # Behind the "app" profile: `docker compose up -d` still starts only Postgres + Redis
+  # (for running the code with uv on the laptop). The whole stack, as on the server:
+  #   docker compose --profile app up -d --build     (--build: rebuild after code changes)
+  #   docker compose --profile app logs -f worker    (follow one service's output)
+  #   docker compose --profile app down
+  api:
+    profiles: ["app"]
+    build: .                       # the Dockerfile in this folder
+    env_file: .env                 # GROQ_API_KEY etc. (read at start, never baked in)
+    environment:
+      # Inside Compose's network a service is reached by its name, not 127.0.0.1
+      # (127.0.0.1 inside a container is that container itself).
+      DATABASE_URL: postgresql+pg8000://cfcoach:cfcoach@postgres:5432/cfcoach
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase.json
+    volumes:
+      # The Firebase key stays on the host; the container sees it read-only. The host
+      # path comes from GOOGLE_APPLICATION_CREDENTIALS in .env.
+      - type: bind
+        source: ${GOOGLE_APPLICATION_CREDENTIALS}
+        target: /run/secrets/firebase.json
+        read_only: true
+    # Bring the database schema up to date, then serve. Safe to repeat: alembic skips
+    # migrations that are already applied.
+    command: sh -c "python -m alembic upgrade head && uvicorn cf_coach.api.app:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:                    # start only once both say "healthy"
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped        # come back after a crash or a reboot
+
+  worker:
+    profiles: ["app"]
+    build: .                       # the same image, another command
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+pg8000://cfcoach:cfcoach@postgres:5432/cfcoach
+      REDIS_URL: redis://redis:6379/0
+    command: ["python", "-m", "cf_coach.worker"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
 
 volumes:
   pgdata:

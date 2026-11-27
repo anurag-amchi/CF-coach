@@ -1,5 +1,6 @@
 """/api/plans routes (slice 5): the current plan and the saved plans, read from Postgres
-(an account's) or Redis (a guest's, slice 4c: api/guest.py).
+(an account's) or Redis (a guest's, slice 4c: api/guest.py), and the 0-token
+swap / easier / harder buttons (slice 7: api/item_actions.py).
 
 Same split as users.py: pure functions (read_plan, plan_out) build the response from plain
 rows and are unit-tested; the routes only do the DB reads. The plans table is keyed by CF
@@ -11,7 +12,8 @@ Design reasons: docs/decisions.md #61.
 """
 
 import logging
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from fastapi import APIRouter
 from pydantic import ValidationError
@@ -19,11 +21,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cf_coach.agent.tools import SavedConstraints, SavedItem, plan_summary
-from cf_coach.analytics.selection import load_solved
+from cf_coach.analytics.selection import (
+    ProblemRow, Profile, build_profile, load_problems, load_solved,
+)
+from cf_coach.api import item_actions
 from cf_coach.api.auth import AUTH_ERRORS, CurrentAccount, OptionalAccount, SignedIn
 from cf_coach.api.common import ApiError, DbSession, RedisConn
-from cf_coach.api.contract import PlanItemOut, PlanOut, PlansOut
-from cf_coach.api.guest import GuestCookie, GuestPlan, load_guest_plan
+from cf_coach.api.contract import ItemActionIn, PlanItemOut, PlanOut, PlansOut
+from cf_coach.api.guest import GuestCookie, GuestPlan, load_guest_plan, save_guest_items
 from cf_coach.db.models import Plan, Problem
 
 log = logging.getLogger("cf_coach.api")
@@ -148,3 +153,64 @@ def get_plans(session: DbSession, me: CurrentAccount) -> PlansOut:
     # Newest first: the active plan, then the ones it replaced.
     rows = load_plans(session, account_handle(me), active_only=False, limit=MAX_PLANS_SHOWN)
     return PlansOut(plans=plans_out(session, rows))
+
+
+# ---------- the 0-token buttons (slice 7) ----------
+
+@dataclass
+class ActionData:
+    problems: list[ProblemRow]
+    solved: set[tuple[int, str]]
+    running: set[int]
+    profile: Profile
+
+
+def load_action_data(session: Session, r, handle: str) -> ActionData:
+    """What pick_replacement needs: the same inputs find_problems uses. (Tests replace it.)"""
+    from cf_coach.sync.cf_client import CFError
+    try:
+        running = item_actions.running_contests_cached(r)
+    except CFError:
+        # without the list we can't keep running contests out (the guardrail), so refuse
+        raise ApiError(502, "cf_unavailable", "Codeforces isn't answering; try again in a minute")
+    return ActionData(load_problems(session), load_solved(session, handle), running,
+                      build_profile(session, handle, datetime.now(timezone.utc)))
+
+
+def changed_items(session: Session, r, handle: str, constraints: SavedConstraints,
+                  items: list[SavedItem], item_id: str, action) -> list[SavedItem]:
+    d = load_action_data(session, r, handle)
+    try:
+        return item_actions.apply_action(items, item_id.strip().upper(), action, d.problems,
+                                         d.solved, d.running, constraints, d.profile)
+    except KeyError:
+        raise ApiError(404, "not_found", f"{item_id} isn't in your current plan")
+    except item_actions.NoReplacement as e:
+        raise ApiError(404, "not_found", str(e))
+
+
+@router.post("/current/items/{item_id}", responses=AUTH_ERRORS)
+def post_item_action(item_id: str, body: ItemActionIn, session: DbSession, r: RedisConn,
+                     me: OptionalAccount, guest_id: GuestCookie = None) -> PlanOut:
+    """Swap one problem, or make it easier or harder: code only, no LLM, 0 tokens.
+    The plan keeps its id; the changed item gets a reason written by code."""
+    if me is None:
+        plan = load_guest_plan(r, guest_id)
+        parsed = read_plan(plan.constraints, plan.items) if plan else None
+        if parsed is None:
+            raise ApiError(404, "not_found", "no plan yet: make one first")
+        new = changed_items(session, r, plan.handle, *parsed, item_id, body.action)
+        if not save_guest_items(r, guest_id, new):
+            raise ApiError(404, "not_found", "your guest plan has expired; make a new one")
+        return guest_plan_out(session, load_guest_plan(r, guest_id))
+    rows = load_plans(session, account_handle(me), active_only=True, limit=1)
+    parsed = read_plan(rows[0].constraints, rows[0].items) if rows else None
+    if parsed is None:
+        raise ApiError(404, "not_found", "no plan yet: make one first")
+    row = rows[0]
+    new = changed_items(session, r, row.handle, *parsed, item_id, body.action)
+    # Updated in place: the plan keeps its id (the page and agent_runs point at it). A new
+    # list is assigned, so SQLAlchemy sees the JSON column change and writes it.
+    row.items = [i.model_dump() for i in new]
+    session.commit()
+    return plans_out(session, [row])[0]

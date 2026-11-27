@@ -4,13 +4,14 @@
     GET  /api/runs/{run_id}/events  -> text/event-stream: step... then plan or answer, then done
 
 The browser opens events_url with EventSource (a GET that keeps the connection open).
-The job and the Redis stream behind it are in run_job.py.
+The job and the Redis stream behind it are in run_job.py; the worker process runs it
+(cf_coach/worker.py, #68).
 
 Who may start a run:
-  account  for its own handle, kind "plan" or "question"
+  account  for its own handle: "plan", "question", or "adjust" (with plan_id = its
+           current plan; the run changes that plan and saves the result, #72)
   guest    any synced handle, kind "plan" only, one per IP per day; the plan goes to the
            guest's Redis slot (guest.py), and the guest cookie is set here if missing
-"adjust" comes in slice 9 (it needs the saved plan fed back to the model).
 
 Try it:  uv run python -m cf_coach.api.app, POST /api/runs, then open events_url
 Design reasons: docs/decisions.md #63 (runs), #65 (guest runs).
@@ -19,19 +20,21 @@ Design reasons: docs/decisions.md #63 (runs), #65 (guest runs).
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
+from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import StreamingResponse
 
-from cf_coach.api import guest, run_job
+from cf_coach import worker
+from cf_coach.api import budget, guest, run_job
 from cf_coach.api.auth import AUTH_ERRORS, OptionalAccount, SignedIn
 from cf_coach.api.common import ApiError, DbSession, RedisConn, synced_user
-from cf_coach.api.contract import ErrorOut, RunCreatedOut, RunIn
+from cf_coach.api.contract import ErrorOut, RunCreatedOut, RunIn, RunOut
 from cf_coach.api.guest import GuestCookie
-from cf_coach.api.plans import account_handle
+from cf_coach.api.plans import account_handle, load_plans
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
-RUN_ERRORS = {**AUTH_ERRORS, 409: {"model": ErrorOut}, 429: {"model": ErrorOut}}
+RUN_ERRORS = {**AUTH_ERRORS, 409: {"model": ErrorOut}, 429: {"model": ErrorOut},
+              503: {"model": ErrorOut}}
 BUSY = "you already have a run going; wait for it to finish"
 
 
@@ -48,25 +51,30 @@ def caller(me: SignedIn | None, guest_id: str | None) -> str | None:
 
 @router.post("", status_code=202, responses=RUN_ERRORS)
 def post_run(body: RunIn, me: OptionalAccount, session: DbSession, r: RedisConn,
-             background: BackgroundTasks, request: Request, response: Response,
+             request: Request, response: Response,
              guest_id: GuestCookie = None) -> RunCreatedOut:
-    if body.kind == "adjust":
-        raise ApiError(422, "validation", "adjusting a plan isn't available yet")
     if me is None:
-        return post_guest_run(body, session, r, background, request, response, guest_id)
+        return post_guest_run(body, session, r, request, response, guest_id)
     own = account_handle(me)
     if body.handle.lower() != own.lower():
         raise ApiError(422, "validation", f"you can only plan for your own handle ({own})")
+    budget.check_run_budget(session, me.account.uid, False, datetime.now(timezone.utc))
+    if body.kind == "adjust":
+        # only the plan on the page right now; a stale tab would change an old plan
+        current = load_plans(session, own, active_only=True, limit=1)
+        if not current or str(current[0].id) != body.plan_id:
+            raise ApiError(404, "not_found", "that isn't your current plan; reload the page")
     handle = synced_user(session, own).handle          # 404 if never synced; CF's spelling
     run_id = run_job.start_run(r, me.account.uid, handle, body.kind)
     if run_id is None:
         raise ApiError(409, "run_in_progress", BUSY)
-    background.add_task(run_job.run_job, r, run_id, me.account.uid, handle, body)
+    worker.enqueue(r, "run", run_id=run_id, owner=me.account.uid, handle=handle,
+                   body=body.model_dump())
     return created(run_id)
 
 
-def post_guest_run(body: RunIn, session, r, background: BackgroundTasks, request: Request,
-                   response: Response, guest_id: str | None) -> RunCreatedOut:
+def post_guest_run(body: RunIn, session, r, request: Request, response: Response,
+                   guest_id: str | None) -> RunCreatedOut:
     """A guest's run. The checks run cheapest first, and the daily slot is taken last,
     so a request that fails for another reason doesn't use up the guest's plan."""
     if body.kind != "plan":
@@ -75,9 +83,10 @@ def post_guest_run(body: RunIn, session, r, background: BackgroundTasks, request
     if not guest.valid_guest_id(guest_id):
         guest_id = guest.new_guest_id()                # first visit (or a cookie we didn't make)
     owner = guest.guest_owner(guest_id)
+    now = datetime.now(timezone.utc)
+    budget.check_run_budget(session, owner, True, now)  # before the slot: a refusal costs none
     ip = guest.client_ip(request.client.host if request.client else None,
                          request.headers.get("x-forwarded-for"), guest.trusted_proxy_hops())
-    now = datetime.now(timezone.utc)
     retry_after = guest.take_guest_slot(r, ip, now)
     if retry_after is not None:
         raise ApiError(429, "guest_limit",
@@ -88,7 +97,8 @@ def post_guest_run(body: RunIn, session, r, background: BackgroundTasks, request
         guest.give_back_guest_slot(r, ip, now)         # nothing started: don't count it
         raise ApiError(409, "run_in_progress", BUSY)
     guest.set_guest_cookie(response, guest_id)         # set or refresh, before the run saves
-    background.add_task(run_job.run_job, r, run_id, owner, handle, body, guest_id)
+    worker.enqueue(r, "run", run_id=run_id, owner=owner, handle=handle,
+                   body=body.model_dump(), guest_id=guest_id)
     return created(run_id)
 
 
@@ -109,3 +119,28 @@ def get_run_events(run_id: str, me: OptionalAccount, r: RedisConn,
         # no-cache: never store the stream; X-Accel-Buffering: tell nginx-style proxies
         # to pass each frame on at once instead of collecting the whole response
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------- the trace (slice 9a) ----------
+
+def load_trace_row(session, run_id: str):
+    """The agent_runs row of a web run, or None. (Tests replace it.)"""
+    from sqlalchemy import select
+
+    from cf_coach.db.models import AgentRun
+    return session.scalar(select(AgentRun).where(AgentRun.web_run_id == run_id))
+
+
+@router.get("/{run_id}", responses=AUTH_ERRORS)
+def get_run(run_id: str, session: DbSession, me: OptionalAccount,
+            guest_id: GuestCookie = None) -> RunOut:
+    """"How this plan was made": each tool step and the run's cost, from Postgres, so it
+    still works after the run's Redis keys have expired. Only the run's owner may read
+    it; anyone else (or a run that is still going) gets 404."""
+    who = caller(me, guest_id)
+    row = load_trace_row(session, run_id) if who else None
+    if row is None or row.owner != who:
+        raise ApiError(404, "not_found", "no such run (or it hasn't finished yet)")
+    return run_job.trace_out(run_id, row.kind or "plan", row.created_at, row.steps,
+                             row.outcome, row.input_tokens, row.output_tokens, row.latency_ms,
+                             row.llm_calls or 0)

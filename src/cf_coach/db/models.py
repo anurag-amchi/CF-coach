@@ -108,7 +108,18 @@ class AgentRun(Base):
     output_tokens: Mapped[int]
     latency_ms: Mapped[int]
     outcome: Mapped[str] = mapped_column(String(16))   # saved / max_steps / error
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # indexed: the daily budget sums today's rows (#73)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 index=True)
+    # Web runs only (slice 9a, #71); NULL for CLI and eval runs. The "r_..." id the page
+    # got, so GET /api/runs/{id} finds the trace after Redis has forgotten the run;
+    # who may read it (an account uid, or "g:" + a hash of the guest cookie); its kind.
+    web_run_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    owner: Mapped[str | None] = mapped_column(String(80))
+    kind: Mapped[str | None] = mapped_column(String(16))   # plan / adjust / question
+    # LLM calls made (RunResult.steps). Not countable from `steps`: code adds the
+    # first get_tag_profile call itself (#39). NULL for rows saved before #71.
+    llm_calls: Mapped[int | None]
 
 
 class Account(Base):

@@ -1,0 +1,49 @@
+# CI (decision #75): on every push and every pull request to main, GitHub runs this on a
+# fresh Ubuntu machine. A red X on the commit/PR = something below failed.
+#
+#   test    install the locked packages, run all tests (no .env, no Postgres, no Redis,
+#           no API keys there: every test fakes what it needs)
+#   docker  build the image from the Dockerfile, so a broken Dockerfile fails here and
+#           not on the server at deploy time
+#
+# Nothing here uses secrets, deploys or calls Groq / Codeforces.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read          # this workflow only reads the repo
+
+# A newer push to the same branch cancels the older run still going
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.14.5"     # the same Python as the laptop and the Docker image
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.0"   # the same uv as the laptop
+          enable-cache: true  # reuse downloaded packages between runs (keyed on uv.lock)
+      - name: Install the locked packages (with pytest)
+        run: uv sync --frozen
+      - name: Run the tests
+        run: uv run python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (not pushed anywhere)
+        run: docker build -t cf-coach:ci .

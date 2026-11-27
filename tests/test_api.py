@@ -8,6 +8,7 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from cf_coach import worker
 from cf_coach.analytics.attempts import SubmissionRow
 from cf_coach.analytics.selection import round_skill
 from cf_coach.api import sync_job
@@ -101,6 +102,16 @@ class FakeRedis:
     def delete(self, key):
         self.data.pop(key, None)
 
+    def rpush(self, key, value):
+        self.data.setdefault(key, []).append(value)
+
+    def blpop(self, keys, timeout=0):
+        """Never waits: the oldest job, or None if the queue is empty."""
+        for key in keys:
+            if self.data.get(key):
+                return key, self.data[key].pop(0)
+        return None
+
 
 @pytest.fixture
 def client():
@@ -118,6 +129,10 @@ def test_unsynced_handle_is_404_not_found(client):
 
 
 def test_bad_handle_is_422_validation(client):
+    # FastAPI still sets up the route's dependencies while it checks the path, so the
+    # DB session is faked here too: without it this test needed DATABASE_URL from .env
+    # (found by running the suite in a clean container before adding CI, #75)
+    app.dependency_overrides[get_session] = lambda: NoUsers()
     r = client.get("/api/users/no!/profile")       # too short and has "!"
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "validation"
@@ -185,7 +200,10 @@ def test_post_sync_runs_the_job_once_and_reports_done(client, monkeypatch):
     resp = client.post("/api/users/TitanCoder1258/sync")
     assert resp.status_code == 202
     assert resp.json()["state"] == "queued"     # the reply is sent before the job runs
-    assert ran == ["TitanCoder1258"]             # TestClient runs background tasks after it
+    assert ran == []                             # nothing ran in the API process
+    assert worker.run_one(r) == "sync"           # the worker takes the job from the queue
+    assert ran == ["TitanCoder1258"]
+    assert worker.run_one(r) is None             # one job, once
     status = client.get("/api/users/TitanCoder1258/sync").json()
     assert (status["state"], status["new_submissions"], status["error"]) == ("done", 12, None)
     assert r.get(lock_key("TitanCoder1258")) is None    # lock freed: a new sync may start

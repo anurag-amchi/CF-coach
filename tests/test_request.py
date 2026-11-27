@@ -138,3 +138,22 @@ def test_a_typo_in_a_flag_fails_before_any_llm_call(monkeypatch):
     with pytest.raises(ToolError, match=r"unknown tag\(s\) \['geomtry'\]"):
         read_request(llm, None, "plan", None, ["geomtry"], None)
     assert llm.seen == []
+
+
+
+# ---------- adjust runs (#72) ----------
+
+def test_adjust_keeps_the_old_settings_unless_the_text_changes_them():
+    from cf_coach.agent.request import PlanRequest, adjust_limits
+    from cf_coach.agent.tools import SavedConstraints
+    old = SavedConstraints(hours=5, avoid_tags=["geometry"], difficulty="harder")
+    said = PlanRequest(intent="question", count=2, hours=None, focus_tags=["dp"],
+                       avoid_tags=["strings"], difficulty=None)      # "add 2 dp, no strings"
+    lim = adjust_limits(said, old)
+    assert lim["intent"] == "plan"
+    assert lim["count"] is None and lim["focus_tags"] == []          # no "exactly 2 dp" rule
+    assert lim["difficulty"] == "harder" and lim["user_constraints"].hours == 5
+    assert lim["user_constraints"].avoid_tags == ["geometry", "strings"]
+    easier = said.model_copy(update={"difficulty": "easier", "hours": 3})
+    lim = adjust_limits(easier, old)
+    assert lim["difficulty"] == "easier" and lim["user_constraints"].hours == 3

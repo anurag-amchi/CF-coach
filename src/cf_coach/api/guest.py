@@ -22,6 +22,7 @@ Design reasons: docs/decisions.md #64 (the plan store), #65 (guest runs, the IP 
 #66 (the claim).
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -114,9 +115,11 @@ def load_guest_plan(r: redis.Redis, guest_id: str | None) -> GuestPlan | None:
 # ---------- guest runs (slice 4c-2) ----------
 
 def guest_owner(guest_id: str) -> str:
-    """The run owner / lock name for a guest. Firebase uids never contain ":", so this
-    can't equal an account's uid."""
-    return f"g:{guest_id}"
+    """The run owner / lock name for a guest: "g:" + a SHA-256 of the cookie (#71).
+    A hash, because it is stored (Redis keys, agent_runs.owner) and the cookie is a
+    secret: whoever reads the database can't turn the hash back into a working cookie.
+    Firebase uids never contain ":", so this can't equal an account's uid."""
+    return "g:" + hashlib.sha256(guest_id.encode()).hexdigest()[:32]
 
 
 def set_guest_cookie(response: Response, guest_id: str) -> None:
@@ -220,3 +223,17 @@ def claim_guest_plan(session: Session, r: redis.Redis, account: Account,
 
 def delete_guest_cookie(response: Response) -> None:
     response.delete_cookie(GUEST_COOKIE, path="/", httponly=True, secure=True, samesite="lax")
+
+
+def save_guest_items(r: redis.Redis, guest_id: str, items: list[SavedItem]) -> bool:
+    """Replace the items of the guest's plan (slice 7's buttons). KEEPTTL: the plan still
+    expires when it was going to; a button press doesn't buy another 24 hours.
+    False if the plan expired in the meantime."""
+    key = guest_plan_key(guest_id)
+    raw = r.get(key)
+    if raw is None:
+        return False
+    record = json.loads(raw)
+    record["items"] = [i.model_dump() for i in items]
+    r.set(key, json.dumps(record), keepttl=True)
+    return True

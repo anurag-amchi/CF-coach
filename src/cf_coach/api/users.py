@@ -12,7 +12,7 @@ Design reasons: docs/decisions.md #58, #59.
 from datetime import date, datetime, time, timedelta, timezone
 from statistics import median
 
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter
 
 from cf_coach.agent.tools import first_solves_since, problem_id, skill_changes, topic_tags
 from cf_coach.analytics.attempts import SubmissionRow, build_attempts, load_rows
@@ -24,7 +24,8 @@ from cf_coach.api.common import ERRORS, ApiError, DbSession, Handle, RedisConn, 
 from cf_coach.api.contract import (
     ProfileOut, ProgressOut, SolvedOut, SyncStatusOut, TagChangeOut, TagOut,
 )
-from cf_coach.api.sync_job import run_sync, start_sync, sync_status
+from cf_coach import worker
+from cf_coach.api.sync_job import start_sync, sync_status
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -35,12 +36,11 @@ MAX_SOLVED_SHOWN = 50          # solved_total still counts them all
 # ---------- sync ----------
 
 @router.post("/{handle}/sync", status_code=202, responses=ERRORS)
-def post_sync(handle: Handle, session: DbSession, r: RedisConn,
-              background: BackgroundTasks) -> SyncStatusOut:
+def post_sync(handle: Handle, session: DbSession, r: RedisConn) -> SyncStatusOut:
     # 202 Accepted: "started, not finished". The browser then polls GET .../sync.
     # Calling it again while a sync runs starts nothing and just returns the status.
     if start_sync(r, handle):
-        background.add_task(run_sync, r, handle)    # runs after this reply is sent
+        worker.enqueue(r, "sync", handle=handle)    # the worker process runs it (#68)
     return sync_status(session, r, handle)
 
 

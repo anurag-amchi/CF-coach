@@ -51,6 +51,12 @@ DbSession = Annotated[Session, Depends(get_session)]
 
 _redis = None
 
+# How long the client waits for Redis to answer one command. It must be longer than any
+# command that blocks on purpose: XREAD BLOCK (run_job.BLOCK_MS, 15 s) and the worker's
+# BLPOP (worker.WAIT_S, 5 s). redis-py 8's default is 5 s, which cut both off while they
+# were still waiting normally (#71; a test checks the order).
+SOCKET_TIMEOUT_S = 30
+
 
 def get_redis() -> redis.Redis:
     """One Redis client per process, made on first use (it keeps its own connection pool).
@@ -58,7 +64,8 @@ def get_redis() -> redis.Redis:
     global _redis
     if _redis is None:
         load_dotenv()
-        _redis = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+        _redis = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True,
+                                      socket_timeout=SOCKET_TIMEOUT_S)
     return _redis
 
 

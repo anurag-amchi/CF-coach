@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cf_coach.agent.tools import ToolError
-from cf_coach.api import guest, run_job
+from cf_coach import worker
+from cf_coach.api import budget, guest, run_job
 from cf_coach.api.app import app
 from cf_coach.api.auth import SignedIn, optional_account
 from cf_coach.api.common import get_redis, get_session
@@ -41,6 +42,16 @@ class FakeRedis:
     def expire(self, key, seconds):
         self.ttl = getattr(self, "ttl", {})
         self.ttl[key] = seconds
+
+    def rpush(self, key, value):
+        self.data.setdefault(key, []).append(value)
+
+    def blpop(self, keys, timeout=0):
+        """Never waits: the oldest job, or None if the queue is empty."""
+        for key in keys:
+            if self.data.get(key):
+                return key, self.data[key].pop(0)
+        return None
 
     def incr(self, key):
         self.data[key] = int(self.data.get(key, 0)) + 1
@@ -146,7 +157,7 @@ BODY = RunIn(kind="plan", handle="TitanCoder1258", request="5 problems on dp")
 @pytest.mark.parametrize("raised, code", [(ToolError("unknown tag 'dpp'"), "validation"),
                                           (RuntimeError("db down"), "internal")])
 def test_a_failing_job_closes_with_an_error_and_frees_the_lock(monkeypatch, raised, code):
-    def boom(r, handle, body, emit, guest_id=None):
+    def boom(r, handle, body, emit, guest_id=None, **web):
         raise raised
     monkeypatch.setattr(run_job, "run_steps", boom)
     r = FakeRedis()
@@ -183,12 +194,21 @@ def api(monkeypatch):
     r = FakeRedis()
     who = {"me": me()}
 
-    def fake_steps(r, handle, body, emit, guest_id=None):
+    def fake_steps(r, handle, body, emit, guest_id=None, **web):
         who = f"guest {guest_id}" if guest_id else "account"
         emit(StepEvent(step=1, tool="get_tag_profile", summary=f"{handle} {body.kind} {who}",
                        ok=True))
         emit(DONE)
     monkeypatch.setattr(run_job, "run_steps", fake_steps)
+    # nothing spent today (the budget rules have their own tests in test_budget.py)
+    monkeypatch.setattr(budget, "tokens_used_today", lambda session, now, **who: 0)
+    # the real queue, with the worker taking each job at once (no second process in tests)
+    real_enqueue = worker.enqueue
+
+    def enqueue_and_work(r, kind, **args):
+        real_enqueue(r, kind, **args)
+        assert worker.run_one(r) == kind
+    monkeypatch.setattr(worker, "enqueue", enqueue_and_work)
     app.dependency_overrides[get_redis] = lambda: r
     app.dependency_overrides[get_session] = lambda: OneUser()
     app.dependency_overrides[optional_account] = lambda: who["me"]
@@ -225,7 +245,6 @@ def test_a_second_run_while_one_is_going_is_409(api):
 
 @pytest.mark.parametrize("body, message", [
     ({"handle": "tourist"}, "you can only plan for your own handle (TitanCoder1258)"),
-    ({"kind": "adjust", "plan_id": "9"}, "adjusting a plan isn't available yet"),
 ])
 def test_rejected_runs_are_422(api, body, message):
     client, _, _ = api
@@ -340,3 +359,112 @@ def test_the_daily_counter_resets_at_utc_midnight():
     assert guest.take_guest_slot(r, "5.6.7.8", late) is None           # another IP
     next_day = datetime(2026, 11, 28, 0, 0, 1, tzinfo=timezone.utc)
     assert guest.take_guest_slot(r, "1.2.3.4", next_day) is None       # a new key
+
+
+# ---------- the trace (slice 9a) ----------
+
+MESSAGES = [
+    {"role": "system", "content": "..."},
+    {"role": "user", "content": "3 dp problems"},
+    {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "a", "type": "function", "function": {"name": "find_problems",
+                                                      "arguments": '{"tag": "dp"}'}}]},
+    {"role": "tool", "tool_call_id": "a", "content": '{"problems": [1, 2, 3]}'},
+    {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "b", "type": "function", "function": {"name": "save_plan", "arguments": "{}"}}]},
+    {"role": "tool", "tool_call_id": "b", "content": '{"plan_id": 12, "items": 3}'},
+    {"role": "error", "content": "not a step"},
+]
+
+
+def test_trace_rebuilds_the_steps_the_page_saw():
+    t = run_job.trace_out("r_1", "plan", WHEN, MESSAGES, "saved", 6000, 400, 4200, 2)
+    assert [(s.step, s.tool, s.summary) for s in t.steps] == [
+        (1, "find_problems", "dp: 3 problems"), (2, "save_plan", "saved plan 12 (3 problems)")]
+    assert (t.done.outcome, t.done.steps, t.done.input_tokens) == ("saved", 2, 6000)
+
+
+def test_a_question_trace_is_answered():
+    msgs = MESSAGES[:4] + [{"role": "assistant", "content": "dp is your weakest"}]
+    t = run_job.trace_out("r_2", "question", WHEN, msgs, "no_plan", 100, 10, 50, 2)
+    assert t.done.outcome == "answered"
+
+
+def test_guest_owner_is_a_hash_not_the_cookie():
+    gid = guest.new_guest_id()
+    owner = guest.guest_owner(gid)
+    assert owner.startswith("g:") and gid not in owner and len(owner) == 34
+    assert owner == guest.guest_owner(gid) != guest.guest_owner(guest.new_guest_id())
+
+
+def test_save_run_stores_the_web_fields():
+    from cf_coach.agent.loop import RunResult, save_run
+
+    class Session:
+        def add(self, run):
+            self.run = run
+
+        def commit(self):
+            pass
+    s = Session()
+    save_run(s, "h", RunResult(outcome="saved", final_text=None, messages=[], steps=1),
+             web_run_id="r_9", owner="u1", kind="plan")
+    assert (s.run.web_run_id, s.run.owner, s.run.kind, s.run.llm_calls) == ("r_9", "u1", "plan", 1)
+
+
+def trace_row(owner):
+    from cf_coach.db.models import AgentRun
+    return AgentRun(web_run_id="r_1", owner=owner, kind="plan", created_at=WHEN,
+                    steps=MESSAGES, outcome="saved", input_tokens=6000, output_tokens=400,
+                    latency_ms=4200, llm_calls=2)
+
+
+def test_get_run_returns_the_owners_trace_only(api, monkeypatch):
+    client, r, who = api
+    rows = {"r_1": trace_row("u1")}
+    from cf_coach.api import runs
+    monkeypatch.setattr(runs, "load_trace_row", lambda session, run_id: rows.get(run_id))
+    resp = client.get("/api/runs/r_1")
+    assert resp.status_code == 200
+    assert [s["tool"] for s in resp.json()["steps"]] == ["find_problems", "save_plan"]
+    who["me"] = me(uid="u2")                                     # another account
+    assert client.get("/api/runs/r_1").status_code == 404
+    who["me"] = None                                             # a guest with no cookie
+    assert client.get("/api/runs/r_1").status_code == 404
+    assert client.get("/api/runs/r_nope").status_code == 404
+
+
+def test_a_guest_reads_its_own_trace(api, monkeypatch):
+    client, r, who = api
+    who["me"] = None
+    gid = guest.new_guest_id()
+    from cf_coach.api import runs
+    monkeypatch.setattr(runs, "load_trace_row",
+                        lambda session, run_id: trace_row(guest.guest_owner(gid)))
+    client.cookies.set(guest.GUEST_COOKIE, gid)
+    assert client.get("/api/runs/r_1").status_code == 200
+    client.cookies.set(guest.GUEST_COOKIE, guest.new_guest_id())
+    assert client.get("/api/runs/r_1").status_code == 404
+
+
+# ---------- adjust runs (slice 9b) ----------
+
+def test_adjust_needs_the_current_plan_id(api, monkeypatch):
+    client, r, who = api
+    from cf_coach.api import runs
+    from cf_coach.db.models import Plan
+    monkeypatch.setattr(runs, "load_plans",
+                        lambda session, handle, active_only, limit: [Plan(id=12)])
+    stale = post(client, kind="adjust", plan_id="11", request="swap the dp one")
+    assert stale.status_code == 404 and "current plan" in stale.json()["error"]["message"]
+    resp = post(client, kind="adjust", plan_id="12", request="swap the dp one")
+    assert resp.status_code == 202
+    got = frames(client.get(resp.json()["events_url"]).text)
+    assert got[0][2]["summary"] == "TitanCoder1258 adjust account"    # the job got kind adjust
+
+
+def test_a_guest_cant_adjust(api):
+    client, r, who = api
+    who["me"] = None
+    resp = post(client, kind="adjust", plan_id="g_x", request="swap one")
+    assert resp.status_code == 401 and resp.json()["error"]["code"] == "sign_in_required"
