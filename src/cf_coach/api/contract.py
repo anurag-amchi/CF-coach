@@ -248,9 +248,14 @@ RunEvent = Annotated[StepEvent | PlanEvent | AnswerEvent | DoneEvent | ErrorEven
 RUN_EVENT = TypeAdapter(RunEvent)
 
 
-def sse(event: StepEvent | PlanEvent | AnswerEvent | DoneEvent | ErrorEvent) -> str:
-    """One server-sent-event frame. The browser's EventSource splits frames on a blank line."""
-    return f"event: {event.type}\ndata: {event.model_dump_json()}\n\n"
+def sse(event: StepEvent | PlanEvent | AnswerEvent | DoneEvent | ErrorEvent,
+        event_id: str | None = None) -> str:
+    """One server-sent-event frame. The browser's EventSource splits frames on a blank line.
+
+    With an `id:` line, a browser that loses the connection reconnects by itself and sends
+    the last id it saw (the Last-Event-ID header), so the stream resumes after it."""
+    head = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{head}event: {event.type}\ndata: {event.model_dump_json()}\n\n"
 
 
 class RunOut(Out):

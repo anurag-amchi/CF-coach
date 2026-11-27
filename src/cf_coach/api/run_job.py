@@ -1,0 +1,233 @@
+"""An agent run from the web: the background job, and its events in a Redis stream.
+
+POST /api/runs        start_run() takes the account's run lock, stores who owns the run;
+                      FastAPI runs run_job() after the 202 reply has been sent
+GET  .../events       event_frames() reads the run's stream and turns each entry into an
+                      SSE frame, until a "done" or "error" event
+
+Why a Redis stream and not a Python queue: the events outlive the request that reads
+them. The browser can connect late, or drop and reconnect, and still gets every event
+from the start (or from its Last-Event-ID). A stream entry's id ("1732270000000-0") is
+that SSE id. It also works when the job runs in another process (slice 8's worker).
+
+Redis keys (all expire, so nothing is left behind):
+  run:<id>          JSON {owner, handle, kind}: who may read the events
+  run:<id>:events   the stream; one entry per event, field "data" = the event's JSON
+  run:lock:<uid>    SET NX: one run at a time per account; deleted when the job ends
+
+Every stream ends with exactly one closing event:
+  done   the agent ran (its outcome may still be "error", "max_steps" or "no_plan")
+  error  the run never got going (a bad avoid tag) or crashed outside the agent loop
+
+Design reasons: docs/decisions.md #52 (the contract), #63 (this slice).
+"""
+
+import json
+import logging
+import secrets
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime, timezone
+
+import redis
+from sqlalchemy.orm import Session
+
+from cf_coach.api.contract import (
+    RUN_EVENT, AnswerEvent, DoneEvent, ErrorBody, ErrorEvent, PlanEvent, RunIn, StepEvent,
+    sse,
+)
+
+log = logging.getLogger("cf_coach.api")
+
+RUN_TTL_S = 3600            # how long a run's owner record and events are kept
+LOCK_TTL_S = 5 * 60         # a run that holds the lock longer has died; a normal one ~10-30 s
+BLOCK_MS = 15_000           # one XREAD waits this long for a new event, then a keep-alive
+MAX_WAIT_S = LOCK_TTL_S     # a stream with no closing event by then is closed with an error
+CLOSING = ("done", "error")
+
+Event = StepEvent | PlanEvent | AnswerEvent | DoneEvent | ErrorEvent
+
+
+def run_key(run_id: str) -> str:
+    return f"run:{run_id}"
+
+
+def events_key(run_id: str) -> str:
+    return f"run:{run_id}:events"
+
+
+def lock_key(uid: str) -> str:
+    return f"run:lock:{uid}"
+
+
+# ---------- starting a run, and who may read it ----------
+
+def start_run(r: redis.Redis, uid: str, handle: str, kind: str) -> str | None:
+    """Take the account's run lock and record the run. The new run id, or None if this
+    account already has a run going."""
+    if not r.set(lock_key(uid), "1", nx=True, ex=LOCK_TTL_S):
+        return None
+    run_id = "r_" + secrets.token_urlsafe(12)     # random: can't be guessed from another id
+    r.set(run_key(run_id), json.dumps({"owner": uid, "handle": handle, "kind": kind}),
+          ex=RUN_TTL_S)
+    return run_id
+
+
+def run_owner(r: redis.Redis, run_id: str) -> str | None:
+    """The uid that started this run; None if there is no such run (or it expired)."""
+    raw = r.get(run_key(run_id))
+    return json.loads(raw)["owner"] if raw else None
+
+
+# ---------- writing and reading events ----------
+
+def push_event(r: redis.Redis, run_id: str, event: Event) -> None:
+    key = events_key(run_id)
+    r.xadd(key, {"data": event.model_dump_json()})
+    r.expire(key, RUN_TTL_S)
+
+
+def event_frames(r: redis.Redis, run_id: str, last_id: str = "0",
+                 block_ms: int = BLOCK_MS, max_wait_s: float = MAX_WAIT_S) -> Iterator[str]:
+    """SSE frames for every event after `last_id` ("0" = from the start), waiting for new
+    ones, until a closing event. Every quiet `block_ms` it sends a comment line (": ...")
+    so proxies don't close an idle connection; EventSource ignores comments."""
+    key = events_key(run_id)
+    started = time.monotonic()
+    while True:
+        got = r.xread({key: last_id}, count=100, block=block_ms)
+        if not got:
+            if time.monotonic() - started > max_wait_s:
+                yield sse(ErrorEvent(error=ErrorBody(
+                    code="internal", message="the run stopped answering")))
+                return
+            yield ": keep-alive\n\n"
+            continue
+        for entry_id, fields in got[0][1]:
+            last_id = entry_id
+            event = RUN_EVENT.validate_json(fields["data"])
+            yield sse(event, entry_id)
+            if event.type in CLOSING:
+                return
+
+
+# ---------- turning the loop's messages into step events ----------
+
+def short(text: str, n: int = 120) -> str:
+    return text if len(text) <= n else text[:n - 3] + "..."
+
+
+def step_summary(tool: str, arguments: str, content: str) -> tuple[bool, str]:
+    """(ok, one line) for a tool result. ok=False only when the tool returned an error to
+    the model; a validate_plan that found broken rules worked, so it is ok."""
+    try:
+        data = json.loads(content)
+        args = json.loads(arguments or "{}")
+    except ValueError:
+        return False, "unreadable result"
+    if "error" in data:
+        return False, short(str(data["error"]))
+    try:
+        match tool:
+            case "get_tag_profile":
+                return True, f"{len(data['tags'])} tags"
+            case "find_problems":
+                return True, f"{args.get('tag') or 'any tag'}: {len(data['problems'])} problems"
+            case "get_upsolve_backlog":
+                return True, f"{data['total']} unsolved"
+            case "get_progress_since":
+                return True, f"{data['solved_total']} solved since {data['since']}"
+            case "validate_plan":
+                n = len(data["errors"])
+                return True, "ok" if data["ok"] else f"{n} rule{'s' if n > 1 else ''} broken"
+            case "save_plan":
+                return True, f"saved plan {data['plan_id']} ({data['items']} problems)"
+    except (KeyError, TypeError):
+        pass
+    return True, "done"
+
+
+class StepTracker:
+    """An on_message callback for run_agent: one StepEvent per tool result.
+
+    A tool message carries only the call's id; the name and arguments were in the
+    assistant message before it, so they are remembered here by id."""
+
+    def __init__(self, emit: Callable[[Event], None]):
+        self.emit = emit
+        self.calls: dict[str, tuple[str, str]] = {}
+        self.step = 0
+
+    def see(self, msg: dict) -> None:
+        if msg["role"] == "assistant":
+            for c in msg.get("tool_calls", []):
+                self.calls[c["id"]] = (c["function"]["name"], c["function"]["arguments"])
+        elif msg["role"] == "tool":
+            tool, arguments = self.calls.get(msg["tool_call_id"], ("unknown", "{}"))
+            ok, summary = step_summary(tool, arguments, msg["content"])
+            self.step += 1
+            self.emit(StepEvent(step=self.step, tool=tool, summary=summary, ok=ok))
+
+
+def done_outcome(kind: str, outcome: str, final_text: str | None) -> str:
+    """The loop's outcome -> DoneEvent's. A question that got a reply is "answered"."""
+    if kind == "question" and outcome == "no_plan" and final_text:
+        return "answered"
+    return outcome
+
+
+# ---------- the job ----------
+
+def run_steps(handle: str, body: RunIn, emit: Callable[[Event], None]) -> None:
+    """The real work, the same steps as the CLI minus the sync (the web syncs separately,
+    and that sync refreshes tag_skills): parse the request -> run the agent -> log it to
+    agent_runs -> emit the plan or the answer, then "done".
+    Tests replace this function, so they need neither Groq nor Postgres."""
+    from cf_coach.agent.llm import GroqLLM
+    from cf_coach.agent.loop import run_agent, save_run
+    from cf_coach.agent.request import plan_limits, read_request
+    from cf_coach.agent.tools import ToolContext
+    from cf_coach.api.plans import plans_out
+    from cf_coach.db.models import Plan
+    from cf_coach.db.session import get_engine
+
+    with Session(get_engine()) as session:
+        llm = GroqLLM()
+        request, parsed = read_request(llm, session, body.request, body.hours,
+                                       body.avoid_tags, body.difficulty)
+        # the page's button says what the user wants; it wins over the parser's guess
+        request = request.model_copy(update={"intent": body.kind})
+        ctx = ToolContext(handle, session, datetime.now(timezone.utc), **plan_limits(request))
+        result = run_agent(llm, ctx, body.request, on_message=StepTracker(emit).see)
+        result.input_tokens += parsed.input_tokens      # the run's cost includes the parse
+        result.output_tokens += parsed.output_tokens
+        save_run(session, handle, result)
+        if result.error:
+            log.error("run for %s failed: %s", handle, result.error)
+        if result.plan_id is not None:
+            emit(PlanEvent(plan=plans_out(session, [session.get(Plan, result.plan_id)])[0]))
+        elif result.final_text:
+            emit(AnswerEvent(text=result.final_text))
+        emit(DoneEvent(outcome=done_outcome(body.kind, result.outcome, result.final_text),
+                       steps=result.steps, input_tokens=result.input_tokens,
+                       output_tokens=result.output_tokens, latency_ms=result.latency_ms))
+
+
+def run_job(r: redis.Redis, run_id: str, uid: str, handle: str, body: RunIn) -> None:
+    """The background job: run_steps, with every failure turned into a closing "error"
+    event (so the browser never waits for nothing), and the lock always freed."""
+    from cf_coach.agent.tools import ToolError
+
+    def emit(event: Event) -> None:
+        push_event(r, run_id, event)
+
+    try:
+        run_steps(handle, body, emit)
+    except ToolError as e:               # e.g. an avoid tag that doesn't exist
+        emit(ErrorEvent(error=ErrorBody(code="validation", message=str(e))))
+    except Exception:
+        log.exception("run %s crashed", run_id)
+        emit(ErrorEvent(error=ErrorBody(code="internal",
+                                        message="something went wrong on our side")))
+    finally:
+        r.delete(lock_key(uid))

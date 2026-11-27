@@ -5,14 +5,28 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from cf_coach.api import plans
+from cf_coach.agent.tools import SavedConstraints, SavedItem
+from cf_coach.api import guest, plans
 from cf_coach.api.app import app
 from cf_coach.api.auth import SignedIn, optional_account
-from cf_coach.api.common import get_session
+from cf_coach.api.common import get_redis, get_session
 from cf_coach.api.firebase import Identity
 from cf_coach.db.models import Account, Plan
 
 WHEN = datetime(2026, 11, 4, 18, 0, tzinfo=timezone.utc)
+
+
+class FakeRedis:
+    """get/set in a dict; records each key's expiry (seconds) instead of expiring it."""
+    def __init__(self):
+        self.data, self.ex = {}, {}
+
+    def set(self, key, value, ex=None):
+        self.data[key], self.ex[key] = value, ex
+        return True
+
+    def get(self, key):
+        return self.data.get(key)
 
 
 def item(cid, idx, rating, gap, tag="dp"):
@@ -79,6 +93,8 @@ def client(monkeypatch):
     monkeypatch.setattr(plans, "load_names", lambda session, keys: {})
     monkeypatch.setattr(plans, "load_solved", lambda session, handle: set())
     app.dependency_overrides[get_session] = lambda: None
+    seen["redis"] = FakeRedis()
+    app.dependency_overrides[get_redis] = lambda: seen["redis"]
     yield TestClient(app), seen
     app.dependency_overrides.clear()
 
@@ -151,3 +167,90 @@ def test_the_list_is_newest_first_and_skips_old_plans(client):
     assert r.status_code == 200
     assert [p["id"] for p in r.json()["plans"]] == ["10", "9"]
     assert seen["limit"] == plans.MAX_PLANS_SHOWN
+
+
+# ---------- guests (slice 4c-1): the plan lives in Redis under the guest cookie ----------
+
+GUEST = "a" * 32        # a value new_guest_id() could make (32 url-safe characters)
+
+
+def saved_items():
+    return [SavedItem.model_validate(item(2000, "B", 1400, 0)),
+            SavedItem.model_validate(item(921, "01", 1600, 200))]
+
+
+def test_redis_store_saves_one_plan_per_guest_for_24_hours():
+    r = FakeRedis()
+    store = guest.RedisPlanStore(r, GUEST, now=WHEN)
+    plan_id = store.save("TitanCoder1258", SavedConstraints.model_validate(NEW), saved_items())
+    assert plan_id.startswith("g_")
+    key = guest.guest_plan_key(GUEST)
+    assert r.ex[key] == 24 * 3600                       # Redis deletes it after a day
+    assert GUEST not in r.data[key]                     # the cookie value never in the record
+    plan = guest.load_guest_plan(r, GUEST)
+    assert plan.id == plan_id and plan.handle == "TitanCoder1258"
+    assert plan.created_at == WHEN and plan.expires_at == WHEN + guest.GUEST_PLAN_TTL
+    # a second plan replaces the first, like an account's active plan
+    second = store.save("TitanCoder1258", SavedConstraints.model_validate(NEW), saved_items()[:1])
+    assert second != plan_id and guest.load_guest_plan(r, GUEST).id == second
+
+
+def test_new_guest_ids_are_valid_and_odd_cookies_are_not():
+    gid = guest.new_guest_id()
+    assert guest.valid_guest_id(gid) and gid != guest.new_guest_id()
+    for bad in (None, "", "short", "a" * 31, "a" * 33, "a" * 31 + "*", "x:" + "a" * 30):
+        assert not guest.valid_guest_id(bad)
+        assert guest.load_guest_plan(FakeRedis(), bad) is None
+
+
+def test_guest_current_plan_from_redis(client):
+    c, seen = client
+    signed_in(None)
+    guest.RedisPlanStore(seen["redis"], GUEST, now=WHEN).save(
+        "TitanCoder1258", SavedConstraints.model_validate(NEW), saved_items())
+    c.cookies.set(guest.GUEST_COOKIE, GUEST)
+    r = c.get("/api/plans/current")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"].startswith("g_") and body["saved"] is False
+    assert body["expires_at"].startswith("2026-11-05T18:00")    # WHEN + 24 h
+    assert [i["id"] for i in body["items"]] == ["2000B", "92101"]
+    assert body["summary"].startswith("Saved 2 problems")
+
+
+def test_guest_with_an_unknown_or_bad_cookie_has_no_plan(client):
+    c, seen = client
+    signed_in(None)
+    for cookie in ("b" * 32, "not-a-guest-id"):
+        c.cookies.set(guest.GUEST_COOKIE, cookie)
+        r = c.get("/api/plans/current")
+        assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+
+
+def test_signed_in_ignores_a_leftover_guest_plan(client):
+    c, seen = client
+    signed_in(me())
+    guest.RedisPlanStore(seen["redis"], GUEST, now=WHEN).save(
+        "TitanCoder1258", SavedConstraints.model_validate(NEW), saved_items())
+    c.cookies.set(guest.GUEST_COOKIE, GUEST)
+    seen["rows"] = [row(9, [item(2000, "B", 1400, 0)])]
+    body = c.get("/api/plans/current").json()
+    assert body["id"] == "9" and body["saved"] is True
+
+
+def test_save_run_logs_no_plan_id_for_a_guest_plan():
+    from cf_coach.agent.loop import RunResult, save_run
+
+    class Session:
+        def add(self, run):
+            self.run = run
+
+        def commit(self):
+            pass
+
+    s = Session()
+    base = dict(outcome="saved", final_text=None, messages=[], steps=2)
+    save_run(s, "TitanCoder1258", RunResult(**base, plan_id="g_abc"))
+    assert s.run.plan_id is None                         # agent_runs.plan_id is an FK to plans
+    save_run(s, "TitanCoder1258", RunResult(**base, plan_id=9))
+    assert s.run.plan_id == 9

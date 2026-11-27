@@ -1,4 +1,5 @@
-"""/api/plans routes (slice 5): the current plan and the saved plans, read from Postgres.
+"""/api/plans routes (slice 5): the current plan and the saved plans, read from Postgres
+(an account's) or Redis (a guest's, slice 4c: api/guest.py).
 
 Same split as users.py: pure functions (read_plan, plan_out) build the response from plain
 rows and are unit-tested; the routes only do the DB reads. The plans table is keyed by CF
@@ -10,8 +11,10 @@ Design reasons: docs/decisions.md #61.
 """
 
 import logging
+from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Cookie
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,14 +22,17 @@ from sqlalchemy.orm import Session
 from cf_coach.agent.tools import SavedConstraints, SavedItem, plan_summary
 from cf_coach.analytics.selection import load_solved
 from cf_coach.api.auth import AUTH_ERRORS, CurrentAccount, OptionalAccount, SignedIn
-from cf_coach.api.common import ApiError, DbSession
+from cf_coach.api.common import ApiError, DbSession, RedisConn
 from cf_coach.api.contract import PlanItemOut, PlanOut, PlansOut
+from cf_coach.api.guest import GUEST_COOKIE, GuestPlan, load_guest_plan
 from cf_coach.db.models import Plan, Problem
 
 log = logging.getLogger("cf_coach.api")
 router = APIRouter(prefix="/api/plans", tags=["plans"])
 
 MAX_PLANS_SHOWN = 20           # GET /api/plans: the newest 20
+
+GuestCookie = Annotated[str | None, Cookie(alias=GUEST_COOKIE)]
 
 
 def problem_url(contest_id: int, idx: str) -> str:
@@ -43,11 +49,12 @@ def read_plan(constraints: dict, items: list) -> tuple[SavedConstraints, list[Sa
         return None
 
 
-def plan_out(plan_id: int, handle: str, created_at, constraints: SavedConstraints,
+def plan_out(plan_id: int | str, handle: str, created_at, constraints: SavedConstraints,
              items: list[SavedItem], names: dict[tuple[int, str], str],
-             solved: set[tuple[int, str]]) -> PlanOut:
-    """One saved plan for the page. `solved` comes from the latest sync, so a problem
-    solved after the plan was made shows as done without changing the stored plan."""
+             solved: set[tuple[int, str]], expires_at: datetime | None = None) -> PlanOut:
+    """One plan for the page. `solved` comes from the latest sync, so a problem
+    solved after the plan was made shows as done without changing the stored plan.
+    expires_at set = a guest plan (saved=False), gone from Redis at that time."""
     return PlanOut(
         id=str(plan_id), handle=handle, created_at=created_at,
         difficulty=constraints.difficulty, hours=constraints.hours,
@@ -61,7 +68,7 @@ def plan_out(plan_id: int, handle: str, created_at, constraints: SavedConstraint
             tag=i.tag, rating=i.rating, gap=i.gap, facts=i.facts, reason=i.reason,
             solved=(i.contest_id, i.idx) in solved,
         ) for i in items],          # stored easiest first (#36): keep that order
-        saved=True, expires_at=None)
+        saved=expires_at is None, expires_at=expires_at)
 
 
 # ---------- DB reads (the tests replace these three) ----------
@@ -100,6 +107,19 @@ def plans_out(session: Session, rows: list[Plan]) -> list[PlanOut]:
             for row, c, items in readable]
 
 
+def guest_plan_out(session: Session, plan: GuestPlan) -> PlanOut | None:
+    """A guest's Redis plan -> PlanOut, with names and solved from Postgres like any plan.
+    None if it can't be read (it was written by this code, so that would be a bug: logged)."""
+    parsed = read_plan(plan.constraints, plan.items)
+    if parsed is None:
+        log.error("guest plan %s is unreadable", plan.id)
+        return None
+    constraints, items = parsed
+    names = load_names(session, {(i.contest_id, i.idx) for i in items})
+    return plan_out(plan.id, plan.handle, plan.created_at, constraints, items, names,
+                    load_solved(session, plan.handle), expires_at=plan.expires_at)
+
+
 def account_handle(me: SignedIn) -> str:
     if me.account.handle is None:
         raise ApiError(404, "not_found", "set your Codeforces handle first")
@@ -109,10 +129,17 @@ def account_handle(me: SignedIn) -> str:
 # ---------- routes ----------
 
 @router.get("/current", responses=AUTH_ERRORS)
-def get_current_plan(session: DbSession, me: OptionalAccount) -> PlanOut:
+def get_current_plan(session: DbSession, r: RedisConn, me: OptionalAccount,
+                     guest_id: GuestCookie = None) -> PlanOut:
     if me is None:
-        # Slice 4c: a guest's plan lives in Redis under its guest cookie.
-        raise ApiError(404, "not_found", "no plan yet: make one first")
+        # a guest: the plan lives in Redis under the guest cookie (4c)
+        plan = load_guest_plan(r, guest_id)
+        out = guest_plan_out(session, plan) if plan else None
+        if out is None:
+            raise ApiError(404, "not_found", "no plan yet: make one first")
+        return out
+    # signed in: the account's plan only, even if a guest cookie is still there
+    # (4c-3 claims that guest plan into Postgres at sign-in)
     plans = plans_out(session, load_plans(session, account_handle(me), active_only=True, limit=1))
     if not plans:
         raise ApiError(404, "not_found", "no plan yet: make one first")

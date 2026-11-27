@@ -102,11 +102,14 @@ class SavedConstraints(PlanConstraints):
 
 
 class PlanStore(ABC):
-    """Where save_plan writes a validated plan: Postgres normally, memory in the evals."""
+    """Where save_plan writes a validated plan: Postgres normally, memory in the evals,
+    Redis for a web guest (api/guest.py)."""
 
     @abstractmethod
-    def save(self, handle: str, constraints: SavedConstraints, items: list[SavedItem]) -> int:
-        """Store the plan as the user's active one; return its id."""
+    def save(self, handle: str, constraints: SavedConstraints,
+             items: list[SavedItem]) -> int | str:
+        """Store the plan as the user's active one; return its id (a Postgres id is an int,
+        a guest plan's is a string "g_...")."""
 
 
 @dataclass
@@ -115,7 +118,7 @@ class ToolContext:
     session: Session
     now: datetime
     running_contests: set[int] | None = None   # None = not fetched yet
-    saved_plan_id: int | None = None           # set by save_plan; the loop logs it
+    saved_plan_id: int | str | None = None     # set by save_plan; the loop logs it
     # What the user set outside the chat (CLI flags, a form). Enforced on every plan,
     # whatever the model passes. See effective_constraints().
     user_constraints: PlanConstraints = field(default_factory=PlanConstraints)

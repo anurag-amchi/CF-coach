@@ -103,7 +103,7 @@ class RunResult:
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: int = 0
-    plan_id: int | None = None
+    plan_id: int | str | None = None   # str = a guest plan in Redis (api/guest.py)
     error: str | None = None
     model: str = ""
     nudges: int = 0                # SAVE_NUDGE messages sent (0 or 1)
@@ -332,7 +332,10 @@ def save_run(session: Session, handle: str, result: RunResult) -> int:
     steps = list(result.messages)
     if result.error:
         steps.append({"role": "error", "content": result.error})
-    run = AgentRun(handle=handle, plan_id=result.plan_id, model=result.model, steps=steps,
+    # agent_runs.plan_id points at the plans table, so only a Postgres id goes there;
+    # a guest plan ("g_...") lives in Redis and gets NULL
+    plan_id = result.plan_id if isinstance(result.plan_id, int) else None
+    run = AgentRun(handle=handle, plan_id=plan_id, model=result.model, steps=steps,
                    input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                    latency_ms=result.latency_ms, outcome=result.outcome)
     session.add(run)
