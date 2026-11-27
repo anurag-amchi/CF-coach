@@ -16,24 +16,36 @@ Two different random values, on purpose:
             in a response body (page scripts could read it there, defeating httpOnly)
   plan id   "g_..." shown to the page; knowing it gives no access to anything
 
-Design reasons: docs/decisions.md #64 (the plan store), #65 (guest runs, the IP cap).
+At sign-in, claim_guest_plan (4c-3) moves the plan into Postgres as the account's plan.
+
+Design reasons: docs/decisions.md #64 (the plan store), #65 (guest runs, the IP cap),
+#66 (the claim).
 """
 
 import json
+import logging
 import os
 import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
 import redis
-from fastapi import Response
+from fastapi import Cookie, Response
+from sqlalchemy.orm import Session
 
-from cf_coach.agent.tools import PlanStore, SavedConstraints, SavedItem
+from cf_coach.agent.tools import DbPlanStore, PlanStore, SavedConstraints, SavedItem
+from cf_coach.db.models import Account
+
+log = logging.getLogger("cf_coach.api")
 
 GUEST_COOKIE = "cfc_guest"
 GUEST_PLAN_TTL = timedelta(hours=24)
 GUEST_PLANS_PER_DAY = 1                # per IP
+
+# a route reads the guest cookie by naming this as a parameter's type
+GuestCookie = Annotated[str | None, Cookie(alias=GUEST_COOKIE)]
 # what new_guest_id() makes: 24 random bytes -> 32 url-safe characters
 GUEST_ID = re.compile(r"[A-Za-z0-9_-]{32}")
 
@@ -168,3 +180,43 @@ def take_guest_slot(r: redis.Redis, ip: str, now: datetime) -> int | None:
 def give_back_guest_slot(r: redis.Redis, ip: str, now: datetime) -> None:
     """The run didn't start after all (this guest already has one going): undo the count."""
     r.decr(ip_key(ip, now))
+
+
+# ---------- the claim at sign-in (slice 4c-3) ----------
+
+def claim_handle(account_handle: str | None, plan_handle: str) -> str | None:
+    """Which handle a claimed plan is saved under, or None = don't claim it.
+
+    An account with no handle yet takes the plan's (that's who the guest planned for).
+    An account linked to another handle keeps its own plans: the guest plan was for
+    someone else, and moving it in would replace the account's real plan."""
+    if account_handle is None:
+        return plan_handle
+    return account_handle if account_handle.lower() == plan_handle.lower() else None
+
+
+def claim_guest_plan(session: Session, r: redis.Redis, account: Account,
+                     guest_id: str | None) -> int | None:
+    """Move the guest's Redis plan into Postgres as the account's active plan. Returns the
+    new Postgres plan id, or None when there was nothing to claim.
+
+    Postgres first, then delete the Redis key: if the write fails, the guest plan is still
+    there to claim on the next sign-in. (Two sign-ins at the same moment could both copy
+    it; the second copy just replaces the first as the active plan.)"""
+    plan = load_guest_plan(r, guest_id)
+    if plan is None:
+        return None
+    handle = claim_handle(account.handle, plan.handle)
+    if handle is None:
+        log.info("guest plan %s is for %s, account %s is %s: not claimed",
+                 plan.id, plan.handle, account.uid, account.handle)
+        return None
+    account.handle = handle            # committed by the store's commit, with the plan
+    plan_id = DbPlanStore(session).save(handle, SavedConstraints.model_validate(plan.constraints),
+                                        [SavedItem.model_validate(i) for i in plan.items])
+    r.delete(guest_plan_key(guest_id))
+    return plan_id
+
+
+def delete_guest_cookie(response: Response) -> None:
+    response.delete_cookie(GUEST_COOKIE, path="/", httponly=True, secure=True, samesite="lax")

@@ -5,7 +5,8 @@ The flow:
      gets an ID token: a JWT signed by Google, valid for 1 hour.
   2. POST /api/auth/session {id_token}: we verify it, check the email is verified, make
      a 5-day Firebase session cookie, create the accounts row on the first sign-in, and
-     send the cookie as httpOnly + Secure + SameSite=Lax.
+     send the cookie as httpOnly + Secure + SameSite=Lax. A plan made as a guest is
+     claimed into Postgres here (guest.claim_guest_plan, decision #66).
   3. Every later request carries the cookie by itself (the browser adds it, also on the
      SSE stream). Routes that need an account take `me: CurrentAccount`.
   4. POST /api/auth/logout: revoke the user's sessions in Firebase, delete the cookie.
@@ -22,7 +23,8 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, Depends, Response
 from sqlalchemy.orm import Session
 
-from cf_coach.api.common import ERRORS, ApiError, DbSession, find_user
+from cf_coach.api import guest
+from cf_coach.api.common import ERRORS, ApiError, DbSession, RedisConn, find_user
 from cf_coach.api.contract import ErrorOut, MeOut, MeUpdateIn, SessionIn
 from cf_coach.api.firebase import AuthFailed, FirebaseAuth, Identity, get_firebase
 from cf_coach.db.models import Account
@@ -110,7 +112,7 @@ CurrentAccount = Annotated[SignedIn, Depends(current_account)]
 
 @router.post("/auth/session", responses=AUTH_ERRORS)
 def post_session(body: SessionIn, response: Response, session: DbSession,
-                 fb: Firebase) -> MeOut:
+                 fb: Firebase, r: RedisConn, guest_id: guest.GuestCookie = None) -> MeOut:
     try:
         who = fb.verify_id_token(body.id_token)
     except AuthFailed:
@@ -127,7 +129,9 @@ def post_session(body: SessionIn, response: Response, session: DbSession,
         secure=True,       # sent over HTTPS only (browsers treat localhost as secure)
         samesite="lax",    # not sent on cross-site POSTs (a CSRF defence)
     )
-    # Slice 4c: claim the guest plan here.
+    # 4c-3: a plan made as a guest becomes the account's plan (and its handle, if unset)
+    if guest.claim_guest_plan(session, r, account, guest_id) is not None:
+        guest.delete_guest_cookie(response)
     return me_out(who, account)
 
 

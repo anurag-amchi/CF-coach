@@ -5,9 +5,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from cf_coach.api import guest
 from cf_coach.api.app import app
 from cf_coach.api.auth import COOKIE
-from cf_coach.api.common import get_session
+from cf_coach.api.common import get_redis, get_session
+from cf_coach.db.models import Account
 from cf_coach.api.firebase import AuthFailed, Identity, get_firebase
 
 
@@ -74,11 +76,42 @@ TOKENS = {
 }
 
 
+class FakeRedis:
+    def __init__(self):
+        self.data = {}
+
+    def set(self, key, value, ex=None):
+        self.data[key] = value
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def delete(self, key):
+        self.data.pop(key, None)
+
+
+class FakeStore:
+    """Stands in for DbPlanStore: records what would be written to the plans table."""
+    saved = []
+
+    def __init__(self, session):
+        pass
+
+    def save(self, handle, constraints, items):
+        FakeStore.saved.append((handle, constraints, items))
+        return 41 + len(FakeStore.saved)
+
+
 @pytest.fixture
-def env():
+def env(monkeypatch):
     fb, db = FakeFirebase(TOKENS), FakeDb()
+    r = FakeRedis()
+    FakeStore.saved = []
+    monkeypatch.setattr(guest, "DbPlanStore", FakeStore)
     app.dependency_overrides[get_firebase] = lambda: fb
     app.dependency_overrides[get_session] = lambda: db
+    app.dependency_overrides[get_redis] = lambda: r
+    db.redis = r
     # https: a Secure cookie is only stored and sent back over HTTPS
     client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
     yield client, fb, db
@@ -154,3 +187,69 @@ def test_logout_ends_the_session_even_for_a_copied_cookie(env):
 def test_logout_without_a_session_still_succeeds(env):
     client, fb, db = env
     assert client.post("/api/auth/logout").status_code == 204
+
+
+# ---------- claiming a guest plan at sign-in (slice 4c-3) ----------
+
+GID = "c" * 32
+ITEM = {"id": "2000B", "contest_id": 2000, "idx": "B", "tag": "dp", "rating": 1400, "gap": 0,
+        "facts": "dp skill 1415 (level 1400) · 1400 = level +0", "reason": "why"}
+
+
+def guest_plan(db, handle="TitanCoder1258"):
+    """Put a guest plan in the fake Redis, as a guest run would have, and send its cookie."""
+    guest.RedisPlanStore(db.redis, GID).save(
+        handle, guest.SavedConstraints(hours=None, avoid_tags=[]),
+        [guest.SavedItem.model_validate(ITEM)])
+
+
+@pytest.mark.parametrize("account, plan, expected", [
+    (None, "TitanCoder1258", "TitanCoder1258"),            # no handle yet: take the plan's
+    ("TitanCoder1258", "titancoder1258", "TitanCoder1258"),  # same handle, any case: keep ours
+    ("tourist", "TitanCoder1258", None),                   # someone else's plan: don't claim
+])
+def test_claim_handle(account, plan, expected):
+    assert guest.claim_handle(account, plan) == expected
+
+
+def test_sign_in_claims_the_guest_plan_and_links_its_handle(env):
+    client, fb, db = env
+    guest_plan(db)
+    client.cookies.set(guest.GUEST_COOKIE, GID)
+    r = sign_in(client)
+    assert r.status_code == 200 and r.json()["handle"] == "TitanCoder1258"
+    (handle, constraints, items), = FakeStore.saved
+    assert handle == "TitanCoder1258" and items[0].id == "2000B"
+    assert db.redis.get(guest.guest_plan_key(GID)) is None        # moved, not copied
+    # the reply tells the browser to drop the guest cookie (Max-Age=0); checked on the
+    # header because the test jar files a hand-set cookie under another domain
+    dropped = [h for h in r.headers.get_list("set-cookie") if h.startswith("cfc_guest=")]
+    assert len(dropped) == 1 and "Max-Age=0" in dropped[0]
+    assert db.accounts["u1"].handle == "TitanCoder1258"
+
+
+def test_a_guest_plan_for_another_handle_is_left_alone(env):
+    client, fb, db = env
+    db.accounts["u1"] = Account(uid="u1", email="u1@example.com", handle="tourist")
+    guest_plan(db, handle="TitanCoder1258")
+    client.cookies.set(guest.GUEST_COOKIE, GID)
+    r = sign_in(client)
+    assert r.status_code == 200 and r.json()["handle"] == "tourist"
+    assert FakeStore.saved == []                                  # tourist's plan untouched
+    assert db.redis.get(guest.guest_plan_key(GID)) is not None
+    assert not any(h.startswith("cfc_guest=") for h in r.headers.get_list("set-cookie"))
+
+
+def test_sign_in_with_a_guest_cookie_but_no_plan_claims_nothing(env):
+    client, fb, db = env
+    client.cookies.set(guest.GUEST_COOKIE, GID)
+    assert sign_in(client).status_code == 200
+    assert FakeStore.saved == []
+
+
+def test_a_refused_sign_in_claims_nothing(env):
+    client, fb, db = env
+    guest_plan(db)
+    client.cookies.set(guest.GUEST_COOKIE, GID)
+    assert sign_in(client, "unverified").status_code == 403
+    assert FakeStore.saved == [] and db.redis.get(guest.guest_plan_key(GID)) is not None

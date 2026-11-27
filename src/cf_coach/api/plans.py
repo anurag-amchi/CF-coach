@@ -12,9 +12,8 @@ Design reasons: docs/decisions.md #61.
 
 import logging
 from datetime import datetime
-from typing import Annotated
 
-from fastapi import APIRouter, Cookie
+from fastapi import APIRouter
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -24,15 +23,13 @@ from cf_coach.analytics.selection import load_solved
 from cf_coach.api.auth import AUTH_ERRORS, CurrentAccount, OptionalAccount, SignedIn
 from cf_coach.api.common import ApiError, DbSession, RedisConn
 from cf_coach.api.contract import PlanItemOut, PlanOut, PlansOut
-from cf_coach.api.guest import GUEST_COOKIE, GuestPlan, load_guest_plan
+from cf_coach.api.guest import GuestCookie, GuestPlan, load_guest_plan
 from cf_coach.db.models import Plan, Problem
 
 log = logging.getLogger("cf_coach.api")
 router = APIRouter(prefix="/api/plans", tags=["plans"])
 
 MAX_PLANS_SHOWN = 20           # GET /api/plans: the newest 20
-
-GuestCookie = Annotated[str | None, Cookie(alias=GUEST_COOKIE)]
 
 
 def problem_url(contest_id: int, idx: str) -> str:

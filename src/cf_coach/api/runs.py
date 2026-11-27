@@ -26,7 +26,8 @@ from cf_coach.api import guest, run_job
 from cf_coach.api.auth import AUTH_ERRORS, OptionalAccount, SignedIn
 from cf_coach.api.common import ApiError, DbSession, RedisConn, synced_user
 from cf_coach.api.contract import ErrorOut, RunCreatedOut, RunIn
-from cf_coach.api.plans import GuestCookie, account_handle
+from cf_coach.api.guest import GuestCookie
+from cf_coach.api.plans import account_handle
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
