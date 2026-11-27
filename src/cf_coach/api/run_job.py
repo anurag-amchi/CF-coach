@@ -13,7 +13,8 @@ that SSE id. It also works when the job runs in another process (slice 8's worke
 Redis keys (all expire, so nothing is left behind):
   run:<id>          JSON {owner, handle, kind}: who may read the events
   run:<id>:events   the stream; one entry per event, field "data" = the event's JSON
-  run:lock:<uid>    SET NX: one run at a time per account; deleted when the job ends
+  run:lock:<uid>    SET NX: one run at a time per account (or per guest, uid = "g:<guest
+                    id>", see guest.guest_owner); deleted when the job ends
 
 Every stream ends with exactly one closing event:
   done   the agent ran (its outcome may still be "error", "max_steps" or "no_plan")
@@ -178,16 +179,19 @@ def done_outcome(kind: str, outcome: str, final_text: str | None) -> str:
 
 # ---------- the job ----------
 
-def run_steps(handle: str, body: RunIn, emit: Callable[[Event], None]) -> None:
+def run_steps(r: redis.Redis, handle: str, body: RunIn, emit: Callable[[Event], None],
+              guest_id: str | None = None) -> None:
     """The real work, the same steps as the CLI minus the sync (the web syncs separately,
     and that sync refreshes tag_skills): parse the request -> run the agent -> log it to
     agent_runs -> emit the plan or the answer, then "done".
+    guest_id set = a guest's run: save_plan writes to their Redis slot, not Postgres.
     Tests replace this function, so they need neither Groq nor Postgres."""
     from cf_coach.agent.llm import GroqLLM
     from cf_coach.agent.loop import run_agent, save_run
     from cf_coach.agent.request import plan_limits, read_request
     from cf_coach.agent.tools import ToolContext
-    from cf_coach.api.plans import plans_out
+    from cf_coach.api.guest import RedisPlanStore, load_guest_plan
+    from cf_coach.api.plans import guest_plan_out, plans_out
     from cf_coach.db.models import Plan
     from cf_coach.db.session import get_engine
 
@@ -197,14 +201,18 @@ def run_steps(handle: str, body: RunIn, emit: Callable[[Event], None]) -> None:
                                        body.avoid_tags, body.difficulty)
         # the page's button says what the user wants; it wins over the parser's guess
         request = request.model_copy(update={"intent": body.kind})
-        ctx = ToolContext(handle, session, datetime.now(timezone.utc), **plan_limits(request))
+        store = RedisPlanStore(r, guest_id) if guest_id else None   # None = Postgres
+        ctx = ToolContext(handle, session, datetime.now(timezone.utc), plan_store=store,
+                          **plan_limits(request))
         result = run_agent(llm, ctx, body.request, on_message=StepTracker(emit).see)
         result.input_tokens += parsed.input_tokens      # the run's cost includes the parse
         result.output_tokens += parsed.output_tokens
         save_run(session, handle, result)
         if result.error:
             log.error("run for %s failed: %s", handle, result.error)
-        if result.plan_id is not None:
+        if result.plan_id is not None and guest_id:
+            emit(PlanEvent(plan=guest_plan_out(session, load_guest_plan(r, guest_id))))
+        elif result.plan_id is not None:
             emit(PlanEvent(plan=plans_out(session, [session.get(Plan, result.plan_id)])[0]))
         elif result.final_text:
             emit(AnswerEvent(text=result.final_text))
@@ -213,16 +221,18 @@ def run_steps(handle: str, body: RunIn, emit: Callable[[Event], None]) -> None:
                        output_tokens=result.output_tokens, latency_ms=result.latency_ms))
 
 
-def run_job(r: redis.Redis, run_id: str, uid: str, handle: str, body: RunIn) -> None:
+def run_job(r: redis.Redis, run_id: str, uid: str, handle: str, body: RunIn,
+            guest_id: str | None = None) -> None:
     """The background job: run_steps, with every failure turned into a closing "error"
-    event (so the browser never waits for nothing), and the lock always freed."""
+    event (so the browser never waits for nothing), and the lock always freed.
+    `uid` is the owner: an account's uid, or guest_owner(guest_id) for a guest."""
     from cf_coach.agent.tools import ToolError
 
     def emit(event: Event) -> None:
         push_event(r, run_id, event)
 
     try:
-        run_steps(handle, body, emit)
+        run_steps(r, handle, body, emit, guest_id)
     except ToolError as e:               # e.g. an avoid tag that doesn't exist
         emit(ErrorEvent(error=ErrorBody(code="validation", message=str(e))))
     except Exception:

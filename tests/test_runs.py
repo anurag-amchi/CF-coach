@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cf_coach.agent.tools import ToolError
-from cf_coach.api import run_job
+from cf_coach.api import guest, run_job
 from cf_coach.api.app import app
 from cf_coach.api.auth import SignedIn, optional_account
 from cf_coach.api.common import get_redis, get_session
@@ -39,7 +39,16 @@ class FakeRedis:
         self.data.pop(key, None)
 
     def expire(self, key, seconds):
-        pass
+        self.ttl = getattr(self, "ttl", {})
+        self.ttl[key] = seconds
+
+    def incr(self, key):
+        self.data[key] = int(self.data.get(key, 0)) + 1
+        return self.data[key]
+
+    def decr(self, key):
+        self.data[key] = int(self.data.get(key, 0)) - 1
+        return self.data[key]
 
     def xadd(self, key, fields):
         entries = self.streams.setdefault(key, [])
@@ -137,7 +146,7 @@ BODY = RunIn(kind="plan", handle="TitanCoder1258", request="5 problems on dp")
 @pytest.mark.parametrize("raised, code", [(ToolError("unknown tag 'dpp'"), "validation"),
                                           (RuntimeError("db down"), "internal")])
 def test_a_failing_job_closes_with_an_error_and_frees_the_lock(monkeypatch, raised, code):
-    def boom(handle, body, emit):
+    def boom(r, handle, body, emit, guest_id=None):
         raise raised
     monkeypatch.setattr(run_job, "run_steps", boom)
     r = FakeRedis()
@@ -174,14 +183,17 @@ def api(monkeypatch):
     r = FakeRedis()
     who = {"me": me()}
 
-    def fake_steps(handle, body, emit):
-        emit(StepEvent(step=1, tool="get_tag_profile", summary=f"{handle} {body.kind}", ok=True))
+    def fake_steps(r, handle, body, emit, guest_id=None):
+        who = f"guest {guest_id}" if guest_id else "account"
+        emit(StepEvent(step=1, tool="get_tag_profile", summary=f"{handle} {body.kind} {who}",
+                       ok=True))
         emit(DONE)
     monkeypatch.setattr(run_job, "run_steps", fake_steps)
     app.dependency_overrides[get_redis] = lambda: r
     app.dependency_overrides[get_session] = lambda: OneUser()
     app.dependency_overrides[optional_account] = lambda: who["me"]
-    yield TestClient(app, raise_server_exceptions=False), r, who
+    # https: the client only sends a Secure cookie (the guest cookie) back over HTTPS
+    yield TestClient(app, base_url="https://testserver", raise_server_exceptions=False), r, who
     app.dependency_overrides.clear()
 
 
@@ -200,7 +212,7 @@ def test_post_then_stream_the_events(api):
     assert stream.headers["content-type"].startswith("text/event-stream")
     got = frames(stream.text)
     assert [t for _, t, _ in got] == ["step", "done"]
-    assert got[0][2]["summary"] == "TitanCoder1258 plan"     # CF's spelling, from the DB
+    assert got[0][2]["summary"] == "TitanCoder1258 plan account"   # CF's spelling, from the DB
     assert r.get(run_job.lock_key("u1")) is None             # the job freed the lock
 
 
@@ -221,10 +233,13 @@ def test_rejected_runs_are_422(api, body, message):
     assert resp.status_code == 422 and resp.json()["error"]["message"] == message
 
 
-def test_a_guest_must_sign_in(api):
-    client, _, who = api
+def test_a_guest_must_sign_in_to_ask_a_question(api):
+    client, r, who = api
     who["me"] = None
-    assert post(client).json()["error"]["code"] == "sign_in_required"
+    resp = post(client, kind="question")
+    assert resp.status_code == 401 and resp.json()["error"]["code"] == "sign_in_required"
+    assert guest.GUEST_COOKIE not in resp.cookies
+    assert not any(k.startswith("guest:ip:") for k in r.data)    # no daily slot used
 
 
 def test_another_accounts_run_is_not_found(api):
@@ -233,3 +248,95 @@ def test_another_accounts_run_is_not_found(api):
     who["me"] = me(uid="u2")
     resp = client.get(f"/api/runs/{run_id}/events")
     assert resp.status_code == 404 and resp.json()["error"]["code"] == "not_found"
+
+
+# ---------- guests (slice 4c-2) ----------
+
+def test_a_guest_run_sets_the_cookie_and_streams_to_that_guest_only(api):
+    client, r, who = api
+    who["me"] = None
+    resp = post(client)
+    assert resp.status_code == 202
+    gid = resp.cookies[guest.GUEST_COOKIE]
+    assert guest.valid_guest_id(gid)
+    header = resp.headers["set-cookie"].lower()
+    assert "httponly" in header and "secure" in header and "samesite=lax" in header
+    stream = client.get(resp.json()["events_url"])                # the cookie is sent back
+    got = frames(stream.text)
+    assert got[0][2]["summary"] == f"TitanCoder1258 plan guest {gid}"   # the guest's slot
+    assert r.get(run_job.lock_key(guest.guest_owner(gid))) is None      # lock freed
+    client.cookies.set(guest.GUEST_COOKIE, guest.new_guest_id())        # another guest
+    assert client.get(resp.json()["events_url"]).status_code == 404
+    client.cookies.clear()                                              # no cookie at all
+    assert client.get(resp.json()["events_url"]).status_code == 404
+
+
+def test_a_guest_keeps_a_valid_cookie_and_replaces_a_made_up_one(api):
+    client, r, who = api
+    who["me"] = None
+    mine = guest.new_guest_id()
+    client.cookies.set(guest.GUEST_COOKIE, mine)
+    assert post(client).cookies[guest.GUEST_COOKIE] == mine            # refreshed, same id
+    r.data.clear()                                                      # a new day
+    client.cookies.set(guest.GUEST_COOKIE, "not-ours")
+    assert post(client).cookies[guest.GUEST_COOKIE] != "not-ours"
+
+
+def test_one_guest_plan_per_ip_per_day(api):
+    client, r, who = api
+    who["me"] = None
+    assert post(client).status_code == 202
+    client.cookies.clear()                       # a fresh cookie doesn't get around it
+    resp = post(client)
+    assert resp.status_code == 429
+    err = resp.json()["error"]
+    assert err["code"] == "guest_limit" and 0 < err["retry_after_s"] <= 86400
+    assert resp.headers["retry-after"] == str(err["retry_after_s"])
+
+
+def test_a_busy_guest_gets_409_and_keeps_the_days_plan(api):
+    client, r, who = api
+    who["me"] = None
+    gid = guest.new_guest_id()
+    client.cookies.set(guest.GUEST_COOKIE, gid)
+    r.set(run_job.lock_key(guest.guest_owner(gid)), "1")              # a run is going
+    assert post(client).status_code == 409
+    r.delete(run_job.lock_key(guest.guest_owner(gid)))
+    assert post(client).status_code == 202                             # the slot came back
+
+
+def test_a_guest_can_plan_for_any_synced_handle_but_not_an_unsynced_one(api):
+    client, r, who = api
+    who["me"] = None
+    app.dependency_overrides[get_session] = lambda: NoUser()
+    resp = post(client, handle="never_synced")
+    assert resp.status_code == 404
+    assert not any(k.startswith("guest:ip:") for k in r.data)          # not counted
+
+
+class NoUser:
+    def scalar(self, stmt):
+        return None
+
+
+@pytest.mark.parametrize("peer, xff, hops, expected", [
+    ("10.0.0.1", "6.6.6.6", 0, "10.0.0.1"),                   # no proxies: header ignored
+    ("10.0.0.1", None, 2, "10.0.0.1"),
+    ("10.0.0.1", "1.2.3.4", 1, "1.2.3.4"),
+    ("10.0.0.1", "6.6.6.6, 1.2.3.4, 76.76.21.9", 2, "1.2.3.4"),   # 6.6.6.6 typed by the caller
+    ("10.0.0.1", "1.2.3.4", 2, "1.2.3.4"),                     # fewer entries than hops
+    (None, None, 0, "unknown"),
+])
+def test_client_ip_trusts_only_our_proxies(peer, xff, hops, expected):
+    assert guest.client_ip(peer, xff, hops) == expected
+
+
+def test_the_daily_counter_resets_at_utc_midnight():
+    r = FakeRedis()
+    late = datetime(2026, 11, 27, 23, 59, 30, tzinfo=timezone.utc)
+    assert guest.take_guest_slot(r, "1.2.3.4", late) is None
+    assert r.ttl[guest.ip_key("1.2.3.4", late)] == 30 + 60             # gone after midnight
+    assert guest.take_guest_slot(r, "1.2.3.4", late) == 30
+    assert guest.take_guest_slot(r, "5.6.7.8", late) is None           # another IP
+    next_day = datetime(2026, 11, 28, 0, 0, 1, tzinfo=timezone.utc)
+    assert guest.take_guest_slot(r, "1.2.3.4", next_day) is None       # a new key

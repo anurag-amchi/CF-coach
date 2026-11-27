@@ -4,29 +4,36 @@ A guest is a random id in an httpOnly cookie (`cfc_guest`). Their one plan lives
 for 24 hours, not in Postgres: nobody owns it yet, so it should disappear by itself. When
 the guest signs in, the plan is claimed into Postgres (slice 4c-3).
 
-Redis key (expires with the plan):
-  guest:<guest id>:plan   JSON {id, handle, created_at, expires_at, constraints, items}
+Redis keys (all expire):
+  guest:<guest id>:plan       JSON {id, handle, created_at, expires_at, constraints, items}
+  guest:ip:<ip>:<YYYY-MM-DD>  how many guest plan runs this IP started that day (UTC)
+
+A guest may start one plan run per IP per day (slice 4c-2): plans cost LLM tokens, and a
+new guest cookie is free to get, so the cap can't be per cookie.
 
 Two different random values, on purpose:
   guest id  the cookie's value: whoever has it can read the plan, so it must never appear
             in a response body (page scripts could read it there, defeating httpOnly)
   plan id   "g_..." shown to the page; knowing it gives no access to anything
 
-Design reasons: docs/decisions.md #64.
+Design reasons: docs/decisions.md #64 (the plan store), #65 (guest runs, the IP cap).
 """
 
 import json
+import os
 import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import redis
+from fastapi import Response
 
 from cf_coach.agent.tools import PlanStore, SavedConstraints, SavedItem
 
 GUEST_COOKIE = "cfc_guest"
 GUEST_PLAN_TTL = timedelta(hours=24)
+GUEST_PLANS_PER_DAY = 1                # per IP
 # what new_guest_id() makes: 24 random bytes -> 32 url-safe characters
 GUEST_ID = re.compile(r"[A-Za-z0-9_-]{32}")
 
@@ -90,3 +97,74 @@ def load_guest_plan(r: redis.Redis, guest_id: str | None) -> GuestPlan | None:
                      created_at=datetime.fromisoformat(d["created_at"]),
                      expires_at=datetime.fromisoformat(d["expires_at"]),
                      constraints=d["constraints"], items=d["items"])
+
+
+# ---------- guest runs (slice 4c-2) ----------
+
+def guest_owner(guest_id: str) -> str:
+    """The run owner / lock name for a guest. Firebase uids never contain ":", so this
+    can't equal an account's uid."""
+    return f"g:{guest_id}"
+
+
+def set_guest_cookie(response: Response, guest_id: str) -> None:
+    """Set (or refresh) the cookie for as long as the plan it leads to lives. Same flags
+    as the session cookie: page scripts can't read it, HTTPS only, no cross-site POSTs."""
+    response.set_cookie(GUEST_COOKIE, guest_id, max_age=int(GUEST_PLAN_TTL.total_seconds()),
+                        path="/", httponly=True, secure=True, samesite="lax")
+
+
+def trusted_proxy_hops() -> int:
+    """How many proxies in front of the API add themselves to X-Forwarded-For.
+    0 (the default, running locally) = there are none, so the header is ignored.
+    Set TRUSTED_PROXY_HOPS when deploying (#54), once it's checked what Vercel and Caddy send."""
+    return int(os.environ.get("TRUSTED_PROXY_HOPS", "0"))
+
+
+def client_ip(peer: str | None, forwarded_for: str | None, hops: int) -> str:
+    """The caller's IP for the guest cap.
+
+    Each proxy appends the address it got the request from to X-Forwarded-For, so the
+    list reads "what the client claimed, ..., what proxy 1 saw, what proxy 2 saw".
+    Only the last `hops` entries were written by our own proxies; anything left of them
+    the caller can type themselves. So the client is the hops-th entry from the right,
+    never the first one. With fewer entries than hops, use the leftmost real one.
+    """
+    if hops <= 0 or not forwarded_for:
+        return peer or "unknown"
+    parts = [p.strip() for p in forwarded_for.split(",") if p.strip()]
+    if not parts:
+        return peer or "unknown"
+    return parts[-hops] if len(parts) >= hops else parts[0]
+
+
+def ip_key(ip: str, now: datetime) -> str:
+    return f"guest:ip:{ip}:{now.date().isoformat()}"
+
+
+def seconds_to_midnight(now: datetime) -> int:
+    """Seconds until the next UTC midnight, when the day's counter starts again."""
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(1, int((tomorrow - now).total_seconds()))
+
+
+def take_guest_slot(r: redis.Redis, ip: str, now: datetime) -> int | None:
+    """Count one guest plan run for this IP today. None = allowed; a number = over the cap,
+    the seconds until it resets (for retry_after_s).
+
+    INCR is atomic: two requests at the same moment get 1 and 2, never 1 and 1, so a
+    "read the count, then write count+1" race can't let both through.
+    """
+    key = ip_key(ip, now)
+    count = r.incr(key)
+    if count == 1:
+        # the first run today: the key deletes itself after midnight (+60 s of margin)
+        r.expire(key, seconds_to_midnight(now) + 60)
+    if count > GUEST_PLANS_PER_DAY:
+        return seconds_to_midnight(now)
+    return None
+
+
+def give_back_guest_slot(r: redis.Redis, ip: str, now: datetime) -> None:
+    """The run didn't start after all (this guest already has one going): undo the count."""
+    r.decr(ip_key(ip, now))
