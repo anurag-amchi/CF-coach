@@ -116,9 +116,11 @@ def get_run_events(run_id: str, me: OptionalAccount, r: RedisConn,
     return StreamingResponse(
         run_job.event_frames(r, run_id, last_id=last_event_id or "0"),
         media_type="text/event-stream",
-        # no-cache: never store the stream; X-Accel-Buffering: tell nginx-style proxies
-        # to pass each frame on at once instead of collecting the whole response
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        # no-cache: never store the stream. no-transform: proxies must not re-encode it;
+        # Next's /api rewrite gzips responses, and gzip held every frame until the run
+        # ended (#80). X-Accel-Buffering: tell nginx-style proxies to pass each frame on
+        # at once instead of collecting the whole response.
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 # ---------- the trace (slice 9a) ----------

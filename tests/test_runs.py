@@ -230,6 +230,8 @@ def test_post_then_stream_the_events(api):
     assert resp.json()["events_url"] == f"/api/runs/{run_id}/events"
     stream = client.get(resp.json()["events_url"])
     assert stream.headers["content-type"].startswith("text/event-stream")
+    # no-transform keeps proxies (Next's gzip) from holding frames back until the end (#80)
+    assert "no-transform" in stream.headers["cache-control"]
     got = frames(stream.text)
     assert [t for _, t, _ in got] == ["step", "done"]
     assert got[0][2]["summary"] == "TitanCoder1258 plan account"   # CF's spelling, from the DB

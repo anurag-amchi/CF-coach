@@ -8,6 +8,24 @@ export type Tag = components["schemas"]["TagOut"];
 export type ApiErrorBody = components["schemas"]["ErrorBody"];
 export type Progress = components["schemas"]["ProgressOut"];
 export type SyncStatus = components["schemas"]["SyncStatusOut"];
+export type Plan = components["schemas"]["PlanOut"];
+export type PlanItem = components["schemas"]["PlanItemOut"];
+export type RunIn = components["schemas"]["RunIn"];
+export type RunCreated = components["schemas"]["RunCreatedOut"];
+export type ItemAction = components["schemas"]["ItemActionIn"]["action"];
+export type StepEvent = components["schemas"]["StepEvent"];
+export type DoneEvent = components["schemas"]["DoneEvent"];
+export type Me = components["schemas"]["MeOut"];
+
+// The SSE frames of a run (contract.py RunEvent). OpenAPI can't describe a stream's frames,
+// so step/done come from the generated types (the trace uses them) and the other three are
+// written here, built only from generated pieces (PlanOut, ErrorBody).
+export type RunEvent =
+  | StepEvent
+  | DoneEvent
+  | { type: "plan"; plan: Plan }
+  | { type: "answer"; text: string }
+  | { type: "error"; error: ApiErrorBody };
 
 // The API's starting skill for an unrated user (analytics, decision #22).
 export const DEFAULT_START_RATING = 1400;
@@ -30,8 +48,19 @@ export class ApiError extends Error {
 // rewrite forwards (and which carries the browser's cookies).
 const BASE = typeof window === "undefined" ? API_URL : "";
 
-async function request<T>(method: "GET" | "POST", path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { method, headers: { accept: "application/json" } });
+async function request<T>(
+  method: "GET" | "POST" | "PATCH",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      accept: "application/json",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!res.ok) {
     // Every API error is ErrorOut (decision #58). Anything else (a proxy's HTML page,
     // an empty body) still becomes an ApiError, with code "internal".
@@ -41,6 +70,7 @@ async function request<T>(method: "GET" | "POST", path: string): Promise<T> {
       data?.error ?? { code: "internal", message: res.statusText || "no error body" },
     );
   }
+  if (res.status === 204) return undefined as T; // no body (logout)
   return (await res.json()) as T;
 }
 
@@ -63,4 +93,47 @@ export function startSync(handle: string): Promise<SyncStatus> {
 
 export function getSyncStatus(handle: string): Promise<SyncStatus> {
   return request<SyncStatus>("GET", `${userPath(handle)}/sync`);
+}
+
+// Browser only from here: these rely on the session or guest cookie, which the browser
+// sends to /api/... on this site by itself.
+
+// The account's active plan, or the guest cookie's plan. 404 = none yet.
+export function getCurrentPlan(): Promise<Plan> {
+  return request<Plan>("GET", "/api/plans/current");
+}
+
+// 202 + where to read the run's events. Guests: kind "plan" only, 1 per IP per day (#65).
+export function startRun(body: RunIn): Promise<RunCreated> {
+  return request<RunCreated>("POST", "/api/runs", body);
+}
+
+// ---------- auth (#60, #81) ----------
+
+// Trade a fresh Firebase ID token for our session cookie (set by the reply). Also claims a
+// guest plan made in this browser (#66). 403 email_not_verified for an unverified password
+// account; 401 if the sign-in is older than 5 minutes.
+export function createSession(idToken: string): Promise<Me> {
+  return request<Me>("POST", "/api/auth/session", { id_token: idToken });
+}
+
+// Deletes the cookie and revokes the account's sessions everywhere. Never fails on 401.
+export function logout(): Promise<void> {
+  return request<void>("POST", "/api/auth/logout");
+}
+
+// 401 sign_in_required = not signed in.
+export function getMe(): Promise<Me> {
+  return request<Me>("GET", "/api/me");
+}
+
+export function setHandle(handle: string): Promise<Me> {
+  return request<Me>("PATCH", "/api/me", { handle });
+}
+
+// swap / easier / harder: code only, 0 tokens (#67). Returns the whole updated plan.
+export function applyItemAction(itemId: string, action: ItemAction): Promise<Plan> {
+  return request<Plan>("POST", `/api/plans/current/items/${encodeURIComponent(itemId)}`, {
+    action,
+  });
 }

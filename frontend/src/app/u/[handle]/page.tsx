@@ -2,6 +2,7 @@
 // A server component: it fetches the profile on the server and sends finished HTML, so the
 // link is shareable and works with JavaScript off. No "use cache": the profile is computed
 // live from submissions and changes after every sync.
+import Link from "next/link";
 import { Suspense } from "react";
 import {
   ApiError,
@@ -201,6 +202,9 @@ function Header({ profile }: { profile: Profile }) {
   return (
     <header className="mb-8">
       <h1 className="text-3xl font-semibold tracking-tight">{profile.handle}</h1>
+      <Link href={`/plan?handle=${encodeURIComponent(profile.handle)}`} className="underline">
+        Make a weekly plan
+      </Link>
       <p className="mt-1 text-sm text-zinc-500">
         Synced {new Date(profile.synced_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}
       </p>
