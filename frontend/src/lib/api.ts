@@ -16,6 +16,8 @@ export type ItemAction = components["schemas"]["ItemActionIn"]["action"];
 export type StepEvent = components["schemas"]["StepEvent"];
 export type DoneEvent = components["schemas"]["DoneEvent"];
 export type Me = components["schemas"]["MeOut"];
+export type Budget = components["schemas"]["BudgetOut"];
+export type RunTrace = components["schemas"]["RunOut"];
 
 // The SSE frames of a run (contract.py RunEvent). OpenAPI can't describe a stream's frames,
 // so step/done come from the generated types (the trace uses them) and the other three are
@@ -129,6 +131,28 @@ export function getMe(): Promise<Me> {
 
 export function setHandle(handle: string): Promise<Me> {
   return request<Me>("PATCH", "/api/me", { handle });
+}
+
+// ---------- the account-only parts of the plan page (#72, #73) ----------
+
+// Saved plans, newest 20 (account only).
+export function getPlans(): Promise<Plan[]> {
+  return request<{ plans: Plan[] }>("GET", "/api/plans").then((r) => r.plans);
+}
+
+// Today's token budget; guest_plans_left is a number for guests, null for accounts.
+export function getBudget(): Promise<Budget> {
+  return request<Budget>("GET", "/api/budget");
+}
+
+// The one-tap question chips.
+export function getQuestions(): Promise<string[]> {
+  return request<{ questions: string[] }>("GET", "/api/questions").then((r) => r.questions);
+}
+
+// "How this plan was made": a finished run's steps + totals, from agent_runs (#71).
+export function getRunTrace(runId: string): Promise<RunTrace> {
+  return request<RunTrace>("GET", `/api/runs/${encodeURIComponent(runId)}`);
 }
 
 // swap / easier / harder: code only, 0 tokens (#67). Returns the whole updated plan.

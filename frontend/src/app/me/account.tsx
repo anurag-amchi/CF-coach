@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, getMe, logout, setHandle, type Me } from "@/lib/api";
+import { ApiError, getMe, getPlans, logout, setHandle, type Me, type Plan } from "@/lib/api";
 
 export function Account() {
   const router = useRouter();
@@ -14,12 +14,24 @@ export function Account() {
   const [handle, setHandleText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [plans, setPlans] = useState<Plan[]>([]);
+
+  // An account with no handle yet has no plans: /api/plans answers 404, which is "none".
+  function loadPlans() {
+    getPlans()
+      .then(setPlans)
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) setPlans([]);
+        else setError(err instanceof ApiError ? err.body.message : "could not load plans");
+      });
+  }
 
   useEffect(() => {
     getMe()
       .then((m) => {
         setMe(m);
         setHandleText(m.handle ?? "");
+        if (m.handle) loadPlans();
       })
       .catch((err) => {
         // 401 = no session (sign_in_required) or an ended one (unauthorized)
@@ -34,6 +46,7 @@ export function Account() {
     setError(null);
     try {
       setMe(await setHandle(handle.trim()));
+      loadPlans(); // a new handle = that handle's plans
     } catch (err) {
       setError(err instanceof ApiError ? err.body.message : "could not save");
     }
@@ -89,6 +102,23 @@ export function Account() {
       <button type="button" onClick={onSignOut} disabled={busy} className="border px-2">
         Sign out
       </button>
+
+      <h2>Saved plans</h2>
+      {plans.length === 0 ? (
+        <p>None yet.</p>
+      ) : (
+        <ol>
+          {/* newest first; the first one is the active plan shown on /plan */}
+          {plans.map((p) => (
+            <li key={p.id}>
+              Plan {p.id} · {p.created_at.slice(0, 16).replace("T", " ")} · {p.handle} ·{" "}
+              {p.items.map((i) => i.id).join(", ")}
+              <br />
+              {p.summary}
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }
