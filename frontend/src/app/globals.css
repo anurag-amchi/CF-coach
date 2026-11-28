@@ -19,6 +19,35 @@
   }
 }
 
+/* Chart tokens (decision #78). Diverging pair blue (above your rating) / red (below),
+   checked with the dataviz palette validator against both surfaces. Dark mode uses its own
+   steps, not an automatic flip. */
+:root {
+  --viz-above: #257de0;
+  --viz-below: #ec4647;
+  --viz-grid: #e4e4e7;
+  --viz-baseline: #a1a1aa;
+  --viz-hover: rgba(0, 0, 0, 0.04);
+  --viz-text-primary: #27272a;
+  --viz-text-secondary: #71717a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --viz-above: #338ced;
+    --viz-below: #eb6263;
+    --viz-grid: #27272a;
+    --viz-baseline: #52525b;
+    --viz-hover: rgba(255, 255, 255, 0.05);
+    --viz-text-primary: #e4e4e7;
+    --viz-text-secondary: #a1a1aa;
+  }
+}
+
+.viz-above { fill: var(--viz-above); background: var(--viz-above); }
+.viz-below { fill: var(--viz-below); background: var(--viz-below); }
+.viz-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+
 body {
   background: var(--background);
   color: var(--foreground);

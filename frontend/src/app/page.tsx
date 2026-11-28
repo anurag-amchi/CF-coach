@@ -1,13 +1,16 @@
-// Slice 1 (decision #51): a placeholder home page that proves Next.js + Tailwind run here.
-// The real start screen (enter a handle -> sync -> profile) replaces it in a later slice.
+// Start page (slice 3d, decision #79): enter a handle, sync it, land on its profile.
+// Bare skeleton: the design pass comes after every screen works.
+import { HandleForm } from "./handle-form";
+
 export default function Home() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 px-4">
-      <h1 className="text-3xl font-semibold tracking-tight">CF Coach</h1>
-      <p className="text-zinc-600 dark:text-zinc-400">
-        A practice coach for Codeforces: it reads your submissions, measures your skill per
-        tag, and builds a weekly plan that climbs from easy to hard.
+    <main className="p-4">
+      <h1>CF Coach</h1>
+      <p>
+        Enter your Codeforces handle. We fetch your submissions, measure your skill per tag,
+        and show your profile.
       </p>
+      <HandleForm />
     </main>
   );
 }
