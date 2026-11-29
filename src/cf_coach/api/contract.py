@@ -293,12 +293,19 @@ def sse(event: StepEvent | PlanEvent | AnswerEvent | DoneEvent | ErrorEvent,
     return f"{head}event: {event.type}\ndata: {event.model_dump_json()}\n\n"
 
 
+class TraceStepOut(StepEvent):
+    """A trace step with what really went in and out (spec §9: each step opens to the
+    exact call + result). Only in the trace: the live stream stays one line per step."""
+    call: str                      # the arguments the model sent, as it sent them (JSON)
+    result: str                    # what the tool returned; very long results are cut
+
+
 class RunOut(Out):
     """A finished run, for the "how this plan was made" trace."""
     id: str
     kind: Literal["plan", "adjust", "question"]
     created_at: datetime
-    steps: list[StepEvent]
+    steps: list[TraceStepOut]
     done: DoneEvent
 
 
@@ -323,6 +330,7 @@ class BudgetOut(Out):
     used_tokens: int               # by everyone today
     cap_tokens: int
     guest_plans_left: int | None   # None for accounts
+    my_tokens_left: int | None = None   # an account's own daily tokens left; None for guests
 
 
 class QuestionsOut(Out):

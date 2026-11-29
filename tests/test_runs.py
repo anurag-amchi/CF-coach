@@ -391,6 +391,23 @@ def test_trace_rebuilds_the_steps_the_page_saw():
     assert (t.done.outcome, t.done.steps, t.done.input_tokens) == ("saved", 2, 6000)
 
 
+def test_trace_steps_open_to_the_exact_call_and_result():
+    # Spec §9: after a replay each step opens to the tool call + result. agent_runs.steps
+    # stores every message, so the trace has them (#105 item 4).
+    t = run_job.trace_out("r_1", "plan", WHEN, MESSAGES, "saved", 6000, 400, 4200, 2)
+    first = t.steps[0]
+    assert first.call == '{"tag": "dp"}'
+    assert first.result == '{"problems": [1, 2, 3]}'
+
+
+def test_a_long_tool_result_is_cut_in_the_trace():
+    big = '{"problems": [' + ", ".join(['{"id": "1A"}'] * 500) + "]}"
+    msgs = [MESSAGES[2], {"role": "tool", "tool_call_id": "a", "content": big}]
+    step = run_job.trace_out("r_1", "plan", WHEN, msgs, "saved", 1, 1, 1, 1).steps[0]
+    assert len(step.result) <= run_job.TRACE_RESULT_CHARS + 40
+    assert step.result.endswith(f"({len(big)} characters in all)")
+
+
 def test_a_question_trace_is_answered():
     msgs = MESSAGES[:4] + [{"role": "assistant", "content": "dp is your weakest"}]
     t = run_job.trace_out("r_2", "question", WHEN, msgs, "no_plan", 100, 10, 50, 2)

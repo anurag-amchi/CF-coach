@@ -323,6 +323,25 @@ def test_an_account_makes_code_plans_for_its_own_handle_only(code_client):
     assert seen["calls"] == []
 
 
+def test_no_code_plan_while_the_same_persons_ai_run_is_going(code_client):
+    # The page lost the stream, but the worker's AI run may still save its plan: a code plan
+    # made now would be overwritten (or overwrite it). 409, nothing built (#105 minor).
+    from cf_coach.api import run_job
+    c, seen = code_client
+    signed_in(me())
+    seen["redis"].data[run_job.lock_key("u1")] = "1"
+    r = c.post("/api/plans/code", json={"handle": "TitanCoder1258"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "run_in_progress"
+
+    signed_in(None)
+    gid = guest.new_guest_id()
+    c.cookies.set(guest.GUEST_COOKIE, gid)
+    seen["redis"].data[run_job.lock_key(guest.guest_owner(gid))] = "1"
+    r = c.post("/api/plans/code", json={"handle": "TitanCoder1258"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "run_in_progress"
+    assert seen["calls"] == []
+
+
 def test_a_week_that_cant_be_filled_is_404(code_client):
     c, seen = code_client
     seen["unfillable"] = True

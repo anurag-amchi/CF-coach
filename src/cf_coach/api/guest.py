@@ -69,10 +69,14 @@ class RedisPlanStore(PlanStore):
     """save_plan's store for a guest run: one plan per guest, replaced by the next one
     (like an account's active plan), gone after GUEST_PLAN_TTL."""
 
-    def __init__(self, r: redis.Redis, guest_id: str, now: datetime | None = None):
+    def __init__(self, r: redis.Redis, guest_id: str, now: datetime | None = None,
+                 from_showcase: bool = False):
         self.r = r
         self.guest_id = guest_id
         self.now = now                      # tests fix the clock; None = the real time
+        # A copy of a showcase plan (tourist's week, copied so the buttons work). It is
+        # never claimed at sign-in: it says nothing about who the guest is (#105).
+        self.from_showcase = from_showcase
 
     def save(self, handle: str, constraints: SavedConstraints, items: list[SavedItem]) -> str:
         now = self.now or datetime.now(timezone.utc)
@@ -81,7 +85,8 @@ class RedisPlanStore(PlanStore):
                   "created_at": now.isoformat(),
                   "expires_at": (now + GUEST_PLAN_TTL).isoformat(),
                   "constraints": constraints.model_dump(),
-                  "items": [i.model_dump() for i in items]}
+                  "items": [i.model_dump() for i in items],
+                  "from_showcase": self.from_showcase}
         # EX = Redis deletes the key itself after 24 h; no clean-up job needed
         self.r.set(guest_plan_key(self.guest_id), json.dumps(record),
                    ex=int(GUEST_PLAN_TTL.total_seconds()))
@@ -96,6 +101,7 @@ class GuestPlan:
     expires_at: datetime
     constraints: dict            # raw JSON, read by plans.read_plan like a Postgres row's
     items: list
+    from_showcase: bool = False  # a copy of a showcase plan: never claimed (#105)
 
 
 def load_guest_plan(r: redis.Redis, guest_id: str | None) -> GuestPlan | None:
@@ -109,7 +115,8 @@ def load_guest_plan(r: redis.Redis, guest_id: str | None) -> GuestPlan | None:
     return GuestPlan(id=d["id"], handle=d["handle"],
                      created_at=datetime.fromisoformat(d["created_at"]),
                      expires_at=datetime.fromisoformat(d["expires_at"]),
-                     constraints=d["constraints"], items=d["items"])
+                     constraints=d["constraints"], items=d["items"],
+                     from_showcase=d.get("from_showcase", False))   # older records: False
 
 
 # ---------- guest runs (slice 4c-2) ----------
@@ -218,6 +225,11 @@ def claim_guest_plan(session: Session, r: redis.Redis, account: Account,
     it; the second copy just replaces the first as the active plan.)"""
     plan = load_guest_plan(r, guest_id)
     if plan is None:
+        return None
+    if plan.from_showcase:
+        # tourist's week, copied to try the buttons: not the guest's own plan, and its
+        # handle isn't theirs. Left to expire; the account links its own handle (#105).
+        log.info("guest plan %s is a showcase copy: not claimed", plan.id)
         return None
     handle = claim_handle(account.handle, plan.handle)
     if handle is None:

@@ -38,6 +38,7 @@ import {
   type RunIn,
   type StepEvent,
 } from "@/lib/api";
+import { aiOff, fallbackReason, hasAiRoom, replaceWarning, type RunEnd } from "@/lib/fallback";
 import { renderAnswer } from "@/lib/markdown";
 import { useWide } from "@/lib/use-wide";
 import { PlanCard } from "./plan-card";
@@ -52,10 +53,6 @@ const OUT_OF_TOKENS: Record<string, string> = {
   rate_limited: `You've used your AI tokens for today (${BACK}).`,
   guest_limit: `You've used today's free AI plan (${BACK}). Sign in for more.`,
 };
-// Run endings where the model gave up without a plan.
-const FAILED = new Set<DoneEvent["outcome"]>(["budget", "max_steps", "error"]);
-// What a run usually costs (RUN_RESERVE in budget.py): below this the API refuses a run.
-const RUN_RESERVE = 10_000;
 
 export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   const wide = useWide();
@@ -81,6 +78,10 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   const [showcase, setShowcase] = useState<Showcase | null>(null);
   const [showcaseTrace, setShowcaseTrace] = useState<RunTrace | null>(null);
   const source = useRef<EventSource | null>(null);
+  // A code-only plan is being made: the ref stops a second one in the same moment, the
+  // state disables the button (#105 minor: a double click made two).
+  const makingCodePlan = useRef(false);
+  const [codeBusy, setCodeBusy] = useState(false);
 
   const refreshBudget = useCallback(() => {
     getBudget().then(setBudget).catch(() => undefined); // the budget line is a nice-to-have
@@ -131,9 +132,11 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     setUnfolded(false);
     setRunning(true);
     setFallback(null);
-    setShowcase(null); // a fresh run replaces the showcase plan and its replay
     try {
       const created = await startRun(body);
+      // Only now, with the run started, does it replace the showcase plan and its replay;
+      // a refused run (409, a cap) leaves the showcase as it was (#105 item 2).
+      setShowcase(null);
       listen(created.events_url, body);
     } catch (err) {
       setRunning(false);
@@ -148,20 +151,37 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     }
   }
 
-  // Code picks the week instead (0 tokens, #89). A guest has one plan slot (#64): an AI
-  // plan in it is asked about first, since the code plan replaces it.
+  // Before something overwrites the current plan (a code-only plan, a showcase copy), ask
+  // about the AI plan really in use (not the one on screen, which may be a showcase): for a
+  // guest it may be today's one free plan (#105 item 2); an account is told it stays in its
+  // history (#105 minor). true = go ahead.
+  async function okToReplaceSlot(): Promise<boolean> {
+    const slot = await getCurrentPlan().catch(() => null); // 404 = nothing in use
+    const warning = replaceWarning(slot, me !== null);
+    return warning === null || window.confirm(warning);
+  }
+
+  // Code picks the week instead (0 tokens, #89). One at a time: a second click (or a
+  // second ending of the same run) while one is being made does nothing (#105 minor).
   async function codeFallback(reason: string, forHandle: string) {
-    if (!me && plan?.made_by === "ai" && !window.confirm(`This replaces your plan for ${plan.handle}.`)) {
-      setError(reason);
-      return;
-    }
+    if (makingCodePlan.current) return;
+    makingCodePlan.current = true;
+    setCodeBusy(true);
     try {
+      if (!(await okToReplaceSlot())) {
+        setError(reason);
+        return;
+      }
       // The request text isn't read (reading it costs tokens): code uses the plain defaults.
       setPlan(await makeCodePlan({ handle: forHandle, difficulty: "normal", hours: null, avoid_tags: [] }));
+      setShowcase(null); // the code plan is now what's on screen
       setFallback(reason);
       setError(null);
     } catch (err) {
       setError(`${reason} ${message(err)}`);
+    } finally {
+      makingCodePlan.current = false;
+      setCodeBusy(false);
     }
   }
 
@@ -169,15 +189,15 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     const es = new EventSource(url);
     source.current = es;
     let gotPlan = false;
-    const finish = (outcome?: DoneEvent["outcome"]) => {
+    const finish = (end: RunEnd) => {
       es.close();
       setRunning(false);
       refreshBudget();
-      // The model failed mid-run (Groq down or rate-limited, step or token limit) and no
-      // plan came: fall back to the code plan (spec §8).
-      if (body.kind === "plan" && !gotPlan && (outcome === undefined || FAILED.has(outcome))) {
-        void codeFallback("The AI coach isn't answering right now.", body.handle);
-      }
+      // The model failed mid-run (Groq down or rate-limited, step or token limit, a crash,
+      // a lost stream) and no plan came: the code plan (spec §8). Never for our own
+      // validation errors: those say what to fix (lib/fallback.ts).
+      const reason = fallbackReason(body.kind, gotPlan, end);
+      if (reason !== null) void codeFallback(reason, body.handle);
     };
     // The server names each frame ("event: step"), so we listen per name; onmessage would
     // only get unnamed frames.
@@ -195,17 +215,18 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     es.addEventListener("done", (ev) => {
       const d = JSON.parse(ev.data) as DoneEvent;
       setDone(d);
-      finish(d.outcome);
+      finish({ kind: "done", outcome: d.outcome });
     });
     // "error" is two things: our own `event: error` frame (a MessageEvent with data) and
     // EventSource's built-in connection error (a plain Event, no data). Tell them apart.
     es.addEventListener("error", (ev) => {
       if (ev instanceof MessageEvent && typeof ev.data === "string") {
-        setError((JSON.parse(ev.data) as Extract<RunEvent, { type: "error" }>).error.message);
-        finish();
+        const { error } = JSON.parse(ev.data) as Extract<RunEvent, { type: "error" }>;
+        setError(error.message);
+        finish({ kind: "error", code: error.code });
       } else if (es.readyState === EventSource.CLOSED) {
         setError("lost the connection to the run");
-        finish();
+        finish({ kind: "lost" });
       }
       // else: CONNECTING = EventSource is retrying by itself, with Last-Event-ID (#63)
     });
@@ -216,8 +237,13 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     setError(null);
     try {
       // A showcase plan is never changed: the first press copies it into this guest's own
-      // slot (0 tokens), and every button acts on that copy (spec §9).
+      // slot (0 tokens), and every button acts on that copy (spec §9). The copy replaces
+      // what the slot holds, so a real AI plan there is asked about first (#105 item 2).
       if (showcase) {
+        if (!(await okToReplaceSlot())) {
+          setBusyItem(null);
+          return;
+        }
         setPlan(await copyShowcase(showcase.handle));
         setShowcase(null);
       }
@@ -233,10 +259,11 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   // Phones: terminal first while it runs; after, the plan first and the terminal folded.
   const terminalFirst = !wide && running;
   const folded = !wide && !running && !unfolded && (steps.length > 0 || done !== null);
-  // Is there room for an AI run today? (Before the budget loads: assume yes; the API decides.)
-  const aiRoom = budget === null || budget.used_tokens + RUN_RESERVE <= budget.cap_tokens;
-  // Adjust and the chips need the AI: off when there's no room or a run was just refused.
-  const aiOff = !aiRoom || fallback !== null;
+  // Room for an AI run today: the site's budget and an account's own (lib/fallback.ts).
+  const aiRoom = hasAiRoom(budget);
+  // Adjust and the chips need the AI: off when there's no room or a run was just refused
+  // for tokens; not after a model failure ("back at 05:30" would be wrong then).
+  const aiDisabled = aiOff(aiRoom, fallback);
   const codePlan = plan?.made_by === "code";
 
   return (
@@ -262,13 +289,13 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
           {!initialHandle && (
             <>
               <label htmlFor="handle" className="sr-only">
-                Codeforces handle
+                Codeforces username
               </label>
               <input
                 id="handle"
                 value={handle}
                 onChange={(e) => setHandle(e.target.value)}
-                placeholder="Codeforces handle"
+                placeholder="Codeforces username"
                 required
                 disabled={running}
                 className="w-40 rounded-md border border-line bg-panel px-3 py-2 font-mono text-sm text-ink"
@@ -289,7 +316,7 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
           />
           <button
             type="submit"
-            disabled={running}
+            disabled={running || codeBusy}
             className="rounded-md bg-go px-4 py-2 text-sm font-semibold text-white hover:bg-go-hover disabled:opacity-60"
           >
             {running && runKind === "plan" ? "Working…" : showcase ? "Make a fresh plan" : "Make a new plan"}
@@ -339,18 +366,18 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
                     placeholder="e.g. swap the hardest one for a graphs problem"
                     required
                     maxLength={500}
-                    disabled={running || aiOff}
+                    disabled={running || aiDisabled}
                     className="min-w-0 flex-1 basis-56 rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink disabled:opacity-50"
                   />
                   <button
                     type="submit"
-                    disabled={running || aiOff}
+                    disabled={running || aiDisabled}
                     className="rounded-md border border-line px-4 py-2 text-sm text-ink hover:bg-panel disabled:opacity-50"
                   >
                     {running && runKind === "adjust" ? "Adjusting…" : "Adjust"}
                   </button>
                 </div>
-                {aiOff && <p className="mt-2 text-xs text-dim">Needs the AI coach: {BACK}.</p>}
+                {aiDisabled && <p className="mt-2 text-xs text-dim">Needs the AI coach: {BACK}.</p>}
               </form>
             ) : (
               !me && (
@@ -391,7 +418,7 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
         {me && questions.length > 0 && (
           <section>
             <h2 className="mb-2 text-sm font-semibold text-ink">
-              Ask the coach{aiOff && <span className="font-normal text-dim"> · {BACK}</span>}
+              Ask the coach{aiDisabled && <span className="font-normal text-dim"> · {BACK}</span>}
             </h2>
             {/* one sideways-scrolling row on phones, wrapped on wide screens (§10) */}
             <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
@@ -400,7 +427,7 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
                   key={q}
                   type="button"
                   onClick={() => run({ kind: "question", handle: askHandle, request: q })}
-                  disabled={running || !askHandle || aiOff}
+                  disabled={running || !askHandle || aiDisabled}
                   className="shrink-0 whitespace-nowrap rounded-2xl border border-line px-3 py-1 text-sm text-muted hover:text-ink disabled:opacity-50 lg:shrink lg:whitespace-normal lg:text-left"
                 >
                   {q}
@@ -496,7 +523,8 @@ function CodeOnlyNote({
       </p>
       <p className="mt-2 text-muted">
         Code picked these from your weakest topics, same rules as the AI plan.{" "}
-        <Link href="/plan?handle=tourist" className="text-accent hover:underline">
+        {/* The landing page's recorded run: every visitor sees it, signed in or not (#105). */}
+        <Link href="/" className="text-accent hover:underline">
           See what the AI coach adds →
         </Link>
       </p>

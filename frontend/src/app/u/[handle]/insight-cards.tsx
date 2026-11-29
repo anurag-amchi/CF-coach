@@ -5,7 +5,7 @@ import type { Insight } from "@/lib/api";
 
 // The label names the kind in words; the colour only repeats it.
 const KINDS: Record<Insight["kind"], { label: string; colour: string }> = {
-  weakest: { label: "Furthest behind", colour: "text-fail" },
+  weakest: { label: "Weakest topic", colour: "text-fail" }, // true even when it is above the rating
   strongest: { label: "Most solid", colour: "text-accent" },
   gives_up: { label: "Often given up", colour: "text-[var(--cf-master)]" },
   upsolve: { label: "To upsolve", colour: "text-[var(--cf-expert)]" },

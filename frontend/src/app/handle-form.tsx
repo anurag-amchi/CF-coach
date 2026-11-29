@@ -18,7 +18,7 @@ export function HandleForm({ button = "Show my profile" }: { button?: string }) 
   return (
     <form onSubmit={onSubmit} className="flex flex-wrap items-center gap-2">
       <label htmlFor="handle" className="sr-only">
-        Codeforces handle
+        Codeforces username
       </label>
       <input
         id="handle"
@@ -28,7 +28,7 @@ export function HandleForm({ button = "Show my profile" }: { button?: string }) 
         required
         autoComplete="off"
         spellCheck={false}
-        placeholder="Codeforces handle"
+        placeholder="Codeforces username"
         className="w-56 rounded-md border border-line bg-panel px-3 py-2 font-mono text-sm text-ink placeholder:font-sans placeholder:text-dim"
       />
       <button

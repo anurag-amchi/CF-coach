@@ -80,7 +80,7 @@ class FakeRedis:
     def __init__(self):
         self.data = {}
 
-    def set(self, key, value, ex=None):
+    def set(self, key, value, ex=None, keepttl=False):
         self.data[key] = value
 
     def get(self, key):
@@ -238,6 +238,30 @@ def test_a_guest_plan_for_another_handle_is_left_alone(env):
     assert FakeStore.saved == []                                  # tourist's plan untouched
     assert db.redis.get(guest.guest_plan_key(GID)) is not None
     assert not any(h.startswith("cfc_guest=") for h in r.headers.get_list("set-cookie"))
+
+
+def test_a_showcase_copy_is_never_claimed(env):
+    # A guest pressed Swap on tourist's showcase plan (a copy in their slot), then signed
+    # up. The copy says nothing about who they are: no plan claimed, no handle linked, so
+    # the page asks "Which Codeforces username is yours?" (#105 item 1).
+    client, fb, db = env
+    guest.RedisPlanStore(db.redis, GID, from_showcase=True).save(
+        "tourist", guest.SavedConstraints(hours=None, avoid_tags=[]),
+        [guest.SavedItem.model_validate(ITEM)])
+    client.cookies.set(guest.GUEST_COOKIE, GID)
+    r = sign_in(client)
+    assert r.status_code == 200 and r.json()["handle"] is None
+    assert FakeStore.saved == []
+    assert db.accounts["u1"].handle is None
+
+
+def test_a_showcase_copy_keeps_its_mark_after_a_button_press():
+    r = FakeRedis()
+    guest.RedisPlanStore(r, GID, from_showcase=True).save(
+        "tourist", guest.SavedConstraints(hours=None, avoid_tags=[]),
+        [guest.SavedItem.model_validate(ITEM)])
+    assert guest.save_guest_items(r, GID, [guest.SavedItem.model_validate(ITEM)])
+    assert guest.load_guest_plan(r, GID).from_showcase is True
 
 
 def test_sign_in_with_a_guest_cookie_but_no_plan_claims_nothing(env):

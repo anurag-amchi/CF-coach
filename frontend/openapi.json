@@ -23,6 +23,17 @@
             ],
             "title": "Guest Plans Left"
           },
+          "my_tokens_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Tokens Left"
+          },
           "used_tokens": {
             "title": "Used Tokens",
             "type": "integer"
@@ -734,7 +745,7 @@
           },
           "steps": {
             "items": {
-              "$ref": "#/components/schemas/StepEvent"
+              "$ref": "#/components/schemas/TraceStepOut"
             },
             "title": "Steps",
             "type": "array"
@@ -863,40 +874,6 @@
           "solved_on"
         ],
         "title": "SolvedOut",
-        "type": "object"
-      },
-      "StepEvent": {
-        "properties": {
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "step": {
-            "title": "Step",
-            "type": "integer"
-          },
-          "summary": {
-            "title": "Summary",
-            "type": "string"
-          },
-          "tool": {
-            "title": "Tool",
-            "type": "string"
-          },
-          "type": {
-            "const": "step",
-            "default": "step",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "step",
-          "tool",
-          "summary",
-          "ok"
-        ],
-        "title": "StepEvent",
         "type": "object"
       },
       "SuggestionOut": {
@@ -1098,6 +1075,51 @@
           "backlog"
         ],
         "title": "TagOut",
+        "type": "object"
+      },
+      "TraceStepOut": {
+        "description": "A trace step with what really went in and out (spec §9: each step opens to the\nexact call + result). Only in the trace: the live stream stays one line per step.",
+        "properties": {
+          "call": {
+            "title": "Call",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "type": {
+            "const": "step",
+            "default": "step",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "tool",
+          "summary",
+          "ok",
+          "call",
+          "result"
+        ],
+        "title": "TraceStepOut",
         "type": "object"
       }
     }

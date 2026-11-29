@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from cf_coach.analytics.insights import tag_name   # "dp" -> "DP", as the cards write it
 from cf_coach.api.contract import (
     RUN_EVENT, AnswerEvent, DoneEvent, ErrorBody, ErrorEvent, PlanEvent, RunIn, RunOut,
-    StepEvent, sse,
+    StepEvent, TraceStepOut, sse,
 )
 
 log = logging.getLogger("cf_coach.api")
@@ -119,6 +119,14 @@ def short(text: str, n: int = 120) -> str:
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
+TRACE_RESULT_CHARS = 1500      # a trace step's result; find_problems can return 10k+
+
+
+def cut(text: str, n: int) -> str:
+    """The first n characters, saying how long it really was (the trace's results)."""
+    return text if len(text) <= n else f"{text[:n]} … ({len(text)} characters in all)"
+
+
 def count(n: int, word: str) -> str:
     """count(1, "problem") -> "1 problem", count(3, "topic") -> "3 topics"."""
     return f"{n} {word}{'' if n == 1 else 's'}"
@@ -168,8 +176,9 @@ class StepTracker:
     A tool message carries only the call's id; the name and arguments were in the
     assistant message before it, so they are remembered here by id."""
 
-    def __init__(self, emit: Callable[[Event], None]):
+    def __init__(self, emit: Callable[[Event], None], detailed: bool = False):
         self.emit = emit
+        self.detailed = detailed           # the trace: each step also carries call + result
         self.calls: dict[str, tuple[str, str]] = {}
         self.step = 0
 
@@ -181,7 +190,12 @@ class StepTracker:
             tool, arguments = self.calls.get(msg["tool_call_id"], ("unknown", "{}"))
             ok, summary = step_summary(tool, arguments, msg["content"])
             self.step += 1
-            self.emit(StepEvent(step=self.step, tool=tool, summary=summary, ok=ok))
+            if self.detailed:
+                self.emit(TraceStepOut(step=self.step, tool=tool, summary=summary, ok=ok,
+                                       call=arguments or "{}",
+                                       result=cut(msg["content"], TRACE_RESULT_CHARS)))
+            else:
+                self.emit(StepEvent(step=self.step, tool=tool, summary=summary, ok=ok))
 
 
 def done_outcome(kind: str, outcome: str, final_text: str | None) -> str:
@@ -207,8 +221,8 @@ def trace_out(run_id: str, kind: str, created_at, messages: list[dict], outcome:
     """The "how this plan was made" view, from the stored messages. The steps go through
     the same StepTracker as the live stream, so the trace says exactly what the page saw
     while it ran, also days later when Redis has long forgotten the run."""
-    steps: list[StepEvent] = []
-    tracker = StepTracker(steps.append)
+    steps: list[TraceStepOut] = []
+    tracker = StepTracker(steps.append, detailed=True)
     for m in messages:
         if m.get("role") in ("assistant", "tool"):
             tracker.see(m)

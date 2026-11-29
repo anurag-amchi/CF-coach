@@ -77,21 +77,56 @@ const MARKS = {
 } as const;
 
 // One step. The mark has a text label for screen readers: colour and symbol are not the
-// only signal.
+// only signal. With `detail` (a finished trace), the line opens to the exact tool call
+// and its result (spec §9): a native <details>, so it works by keyboard too.
 export function TerminalLine({
   mark,
   children,
+  detail,
 }: {
   mark: keyof typeof MARKS;
   children: ReactNode;
+  detail?: { tool: string; call: string; result: string };
 }) {
   const m = MARKS[mark];
-  return (
-    <div className="flex gap-2">
+  const line = (
+    <>
       <span className={m.className} aria-label={m.label} role="img">
         {m.sign}
       </span>
       <span className="min-w-0 break-words">{children}</span>
-    </div>
+    </>
   );
+  if (!detail) return <div className="flex gap-2">{line}</div>;
+  return (
+    <details className="group">
+      <summary className="flex cursor-pointer list-none gap-2 [&::-webkit-details-marker]:hidden">
+        {line}
+        <span aria-hidden className="ml-auto text-dim group-open:rotate-90">
+          ▸
+        </span>
+      </summary>
+      <div className="mb-2 ml-5 mt-1 space-y-1 text-xs leading-5">
+        <p className="text-dim">
+          call <span className="text-muted">{detail.tool}</span>
+        </p>
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-terminal-head p-2 text-[#c9d1d9]">
+          {pretty(detail.call)}
+        </pre>
+        <p className="text-dim">result</p>
+        <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-terminal-head p-2 text-[#c9d1d9]">
+          {pretty(detail.result)}
+        </pre>
+      </div>
+    </details>
+  );
+}
+
+// JSON indented for reading; anything else (a cut result, plain text) as it is.
+function pretty(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
 }

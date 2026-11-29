@@ -77,6 +77,11 @@ def guest_cap() -> int:
     return int(daily_cap() * GUEST_SHARE)
 
 
+def site_has_room(used_today: int) -> bool:
+    """Can the site afford one more run today? (Used by the weekly showcase job too.)"""
+    return used_today + RUN_RESERVE <= daily_cap()
+
+
 def check_run_budget(session: Session, owner: str, is_guest: bool, now: datetime) -> None:
     """Raise ApiError if this run would start without enough budget left (#74).
     Cheapest message first: the user's own limit, then guests', then the site's."""
@@ -88,7 +93,7 @@ def check_run_budget(session: Session, owner: str, is_guest: bool, now: datetime
     if is_guest and tokens_used_today(session, now, guests=True) + RUN_RESERVE > guest_cap():
         raise ApiError(503, "budget_exhausted",
                        "today's guest plans are used up; sign in to make one", retry_after_s=wait)
-    if tokens_used_today(session, now) + RUN_RESERVE > daily_cap():
+    if not site_has_room(tokens_used_today(session, now)):
         raise ApiError(503, "budget_exhausted",
                        "the coach has used today's budget; it resets at 05:30 IST",
                        retry_after_s=wait)
@@ -104,6 +109,9 @@ def get_budget(session: DbSession, r: RedisConn, me: OptionalAccount,
                request: Request) -> BudgetOut:
     now = datetime.now(timezone.utc)
     left = None
+    mine = None
+    if me is not None:  # an account: its own share left (the page greys out AI buttons at 0)
+        mine = max(0, ACCOUNT_DAILY_TOKENS - tokens_used_today(session, now, owner=me.account.uid))
     if me is None:      # a guest: how many plans this IP may still start today
         ip = guest.client_ip(request.client.host if request.client else None,
                              request.headers.get("x-forwarded-for"), guest.trusted_proxy_hops())
@@ -111,7 +119,7 @@ def get_budget(session: DbSession, r: RedisConn, me: OptionalAccount,
         if tokens_used_today(session, now, guests=True) + RUN_RESERVE > guest_cap():
             left = 0                    # this IP has a plan left, but guests' share is spent
     return BudgetOut(day=now.date(), used_tokens=tokens_used_today(session, now),
-                     cap_tokens=daily_cap(), guest_plans_left=left)
+                     cap_tokens=daily_cap(), guest_plans_left=left, my_tokens_left=mine)
 
 
 @router.get("/questions")

@@ -14,8 +14,10 @@ const BAND: Record<Plan["difficulty"], [number, number]> = {
 
 const ROLES = {
   "Warm-up": "border-[var(--cf-pupil)] text-[var(--cf-pupil)]",
-  "Step-up": "border-[var(--cf-expert)] text-[var(--cf-expert)]",
-  Stretch: "border-[var(--cf-master)] text-[var(--cf-master)]",
+  // Spec §3: green / yellow / red. Yellow is its own (not a rating colour), so a Step-up
+  // badge never looks like an expert-rated problem id.
+  "Step-up": "border-[#e3b341] text-[#e3b341]",
+  Stretch: "border-fail text-fail",
 } as const;
 
 export function roleOf(gap: number, difficulty: Plan["difficulty"]): keyof typeof ROLES {

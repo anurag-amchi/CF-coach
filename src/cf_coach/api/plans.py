@@ -250,6 +250,16 @@ def code_plan_for(session, r, handle: str, body: CodePlanIn, store) -> int | str
     return make_code_plan(ctx)
 
 
+def refuse_while_running(r, owner: str) -> None:
+    """409 while this person's AI run still holds its lock: the page may have lost the
+    stream, but the worker can still save that run's plan, and the two would overwrite each
+    other (#105 minor). The lock is gone within seconds of the run's end."""
+    from cf_coach.api.run_job import lock_key   # run_job imports this module
+    if r.get(lock_key(owner)) is not None:
+        raise ApiError(409, "run_in_progress",
+                       "your AI run is still going; wait a moment for it to finish")
+
+
 @router.post("/code", status_code=201, responses=AUTH_ERRORS)
 def post_code_plan(body: CodePlanIn, session: DbSession, r: RedisConn, me: OptionalAccount,
                    request: Request, response: Response,
@@ -261,6 +271,7 @@ def post_code_plan(body: CodePlanIn, session: DbSession, r: RedisConn, me: Optio
         own = account_handle(me)
         if body.handle.lower() != own.lower():
             raise ApiError(422, "validation", f"you can only plan for your own handle ({own})")
+        refuse_while_running(r, me.account.uid)
         handle = synced_user(session, own).handle
         plan_id = code_plan_for(session, r, handle, body, None)
         if plan_id is None:
@@ -268,7 +279,9 @@ def post_code_plan(body: CodePlanIn, session: DbSession, r: RedisConn, me: Optio
         return plans_out(session, [session.get(Plan, plan_id)])[0]
 
     handle = synced_user(session, body.handle).handle          # 404 if never synced
-    if not guest.valid_guest_id(guest_id):
+    if guest.valid_guest_id(guest_id):
+        refuse_while_running(r, guest.guest_owner(guest_id))   # before the cap is counted
+    else:
         guest_id = guest.new_guest_id()
     now = datetime.now(timezone.utc)
     ip = guest.client_ip(request.client.host if request.client else None,

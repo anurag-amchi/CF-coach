@@ -25,7 +25,7 @@ export function Replay({
   const total = trace.steps.length;
   // Before ▶: the finished run, every step. autoPlay: start empty and play.
   const [shown, setShown] = useState(autoPlay ? 0 : total);
-  const [playing, setPlaying] = useState(autoPlay);
+  const [playing, setPlaying] = useState(autoPlay && total > 0); // 0 steps: nothing to play
   const gapMs = Math.max(150, trace.done.latency_ms / Math.max(1, total));
 
   useEffect(() => {
@@ -50,7 +50,12 @@ export function Replay({
     <div className="space-y-2">
       <Terminal title={title} footer={folded ? footer : undefined} folded={folded} onToggle={onToggle}>
         {trace.steps.slice(0, shown).map((s) => (
-          <TerminalLine key={s.step} mark={s.ok ? "ok" : "fail"}>
+          <TerminalLine
+            key={s.step}
+            mark={s.ok ? "ok" : "fail"}
+            // While it plays, plain lines; once still, each opens to its call + result.
+            detail={playing ? undefined : { tool: s.tool, call: s.call, result: s.result }}
+          >
             {s.summary}
           </TerminalLine>
         ))}

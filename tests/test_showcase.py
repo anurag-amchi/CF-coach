@@ -158,6 +158,7 @@ def test_copying_a_showcase_plan_gives_the_guest_their_own(client):
     assert guest.valid_guest_id(gid)
     copy = guest.load_guest_plan(r, gid)
     assert copy.handle == "tourist" and copy.items == ITEMS
+    assert copy.from_showcase is True          # so sign-in never claims it (#105)
     assert resp.json()["id"].startswith("g_") and resp.json()["saved"] is False
 
 

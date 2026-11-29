@@ -71,8 +71,24 @@ def test_budget_for_a_guest_and_for_an_account(client):
     app.dependency_overrides[optional_account] = lambda: None
     b = client.get("/api/budget").json()
     assert (b["used_tokens"], b["cap_tokens"], b["guest_plans_left"]) == (12_000, 150_000, 1)
-    app.dependency_overrides[optional_account] = lambda: object()   # signed in
+    from types import SimpleNamespace
+    app.dependency_overrides[optional_account] = lambda: SimpleNamespace(   # signed in
+        account=SimpleNamespace(uid="u1"))
     assert client.get("/api/budget").json()["guest_plans_left"] is None
+
+
+def test_an_account_sees_its_own_tokens_left(client, monkeypatch):
+    # The plan page greys out adjust and the chips when the account's 40k is spent, not
+    # only the site's (#105 minor). Guests have no per-person tokens: None.
+    from types import SimpleNamespace
+    monkeypatch.setattr(budget, "tokens_used_today", spent(total=50_000, account=32_000))
+    app.dependency_overrides[optional_account] = lambda: SimpleNamespace(
+        account=SimpleNamespace(uid="u1"))
+    assert client.get("/api/budget").json()["my_tokens_left"] == 8_000
+    monkeypatch.setattr(budget, "tokens_used_today", spent(total=50_000, account=45_000))
+    assert client.get("/api/budget").json()["my_tokens_left"] == 0      # never negative
+    app.dependency_overrides[optional_account] = lambda: None
+    assert client.get("/api/budget").json()["my_tokens_left"] is None
 
 
 def test_the_question_chips(client):
@@ -109,6 +125,13 @@ def test_check_run_budget(monkeypatch, total, guests, account, is_guest, status,
         budget.check_run_budget(None, "u1", is_guest, NOW)
     assert (e.value.status, e.value.code) == (status, code)
     assert e.value.retry_after_s == 8 * 3600 + 30 * 60   # 15:30 UTC -> midnight
+
+
+def test_site_has_room_for_one_more_run():
+    # Shared by check_run_budget and the weekly showcase job, which skips when the site
+    # can't afford a run (#105 minor: showcase runs skipped the budget).
+    assert budget.site_has_room(140_000) is True        # 140k + a 10k run = 150k: fits
+    assert budget.site_has_room(140_001) is False
 
 
 def test_the_owner_filters_in_the_sum():

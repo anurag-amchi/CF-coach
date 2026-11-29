@@ -367,6 +367,8 @@ export interface components {
             day: string;
             /** Guest Plans Left */
             guest_plans_left: number | null;
+            /** My Tokens Left */
+            my_tokens_left?: number | null;
             /** Used Tokens */
             used_tokens: number;
         };
@@ -623,7 +625,7 @@ export interface components {
              */
             kind: "plan" | "adjust" | "question";
             /** Steps */
-            steps: components["schemas"]["StepEvent"][];
+            steps: components["schemas"]["TraceStepOut"][];
         };
         /** SessionIn */
         SessionIn: {
@@ -671,23 +673,6 @@ export interface components {
             solved_on: string;
             /** Tags */
             tags: string[];
-        };
-        /** StepEvent */
-        StepEvent: {
-            /** Ok */
-            ok: boolean;
-            /** Step */
-            step: number;
-            /** Summary */
-            summary: string;
-            /** Tool */
-            tool: string;
-            /**
-             * Type
-             * @default step
-             * @constant
-             */
-            type: "step";
         };
         /**
          * SuggestionOut
@@ -751,6 +736,31 @@ export interface components {
             solved: number;
             /** Tag */
             tag: string;
+        };
+        /**
+         * TraceStepOut
+         * @description A trace step with what really went in and out (spec §9: each step opens to the
+         *     exact call + result). Only in the trace: the live stream stays one line per step.
+         */
+        TraceStepOut: {
+            /** Call */
+            call: string;
+            /** Ok */
+            ok: boolean;
+            /** Result */
+            result: string;
+            /** Step */
+            step: number;
+            /** Summary */
+            summary: string;
+            /** Tool */
+            tool: string;
+            /**
+             * Type
+             * @default step
+             * @constant
+             */
+            type: "step";
         };
     };
     responses: never;

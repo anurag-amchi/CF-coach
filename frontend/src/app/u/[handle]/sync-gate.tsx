@@ -11,9 +11,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { HandleForm } from "@/app/handle-form";
 import { getSyncStatus, startSync, type SyncStatus } from "@/lib/api";
+import { syncScreen } from "@/lib/sync-screen";
 
 const POLL_MS = 1500;
-const PAGE = 500; // CF submissions per page the sync reads (sync.py)
+
 
 type Shown = SyncStatus | { state: "starting" } | { state: "unreachable" };
 
@@ -86,7 +87,8 @@ function Waiting({
   status: Shown;
   onRetry: () => void;
 }) {
-  if (status.state === "error" && status.error_kind === "no_user") {
+  const screen = syncScreen(status); // which of the three screens, and its line (tested)
+  if (screen.kind === "no_user") {
     return (
       <div>
         {/* The browser learns this only after the sync, so the HTTP status was long since
@@ -100,13 +102,12 @@ function Waiting({
       </div>
     );
   }
-  if (status.state === "error" || status.state === "unreachable") {
-    const ours = status.state === "unreachable" || status.error_kind === "ours";
+  if (screen.kind === "retry") {
     return (
       <div>
         <h1 className="font-mono text-2xl font-semibold">{handle}</h1>
         <p className="mt-2 mb-4 text-muted">
-          {ours
+          {screen.ours
             ? "Something went wrong on our side. Try again in a minute."
             : "Codeforces isn't answering right now. Try again in a minute."}
         </p>
@@ -120,22 +121,6 @@ function Waiting({
       </div>
     );
   }
-
-  const read = "submissions_read" in status ? status.submissions_read : null;
-  let line: string;
-  if (status.state === "done") {
-    line = "Done. Opening the profile…"; // while router.refresh() renders it on the server
-  } else if (status.state === "queued") {
-    // Usually a second; up to ~40 s when the daily problemset refresh is ahead in line.
-    line = "In the queue. It starts as soon as the worker is free…";
-  } else if (read == null || read === 0) {
-    line = "Starting…";
-  } else if (read % PAGE !== 0) {
-    // A short page was the last one: everything is read, now it's saved and scored.
-    line = `All ${read.toLocaleString("en-US")} submissions read. Saving and scoring them…`;
-  } else {
-    line = `${read.toLocaleString("en-US")} submissions so far · about 2 s per ${PAGE}`;
-  }
   return (
     <div role="status" aria-live="polite">
       <h1 className="text-2xl font-semibold">
@@ -145,7 +130,7 @@ function Waiting({
         <span className="text-run" aria-hidden>
           ●{" "}
         </span>
-        {line}
+        {screen.line}
       </p>
       <p className="mt-2 text-sm text-dim">First time only. Next visits take a few seconds.</p>
     </div>

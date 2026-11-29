@@ -26,7 +26,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from cf_coach.agent.tools import PlanStore
-from cf_coach.api import guest
+from cf_coach.api import budget, guest
 from cf_coach.api.auth import AUTH_ERRORS, OptionalAccount
 from cf_coach.api.common import ERRORS, ApiError, DbSession, Handle, RedisConn
 from cf_coach.api.contract import PlanOut, ShowcaseOut, ShowcasesOut
@@ -100,6 +100,11 @@ def make_showcase(r, handle: str) -> None:
         if is_recent(current.created_at if current else None, datetime.now(timezone.utc)):
             log.info("showcase %s: made %s, kept", handle, current.created_at)
             return
+        # Visitors' runs come first: no showcase run when the site can't afford one; the
+        # old plan stays, and the next week's job tries again (#105 minor).
+        if not budget.site_has_room(budget.tokens_used_today(session, datetime.now(timezone.utc))):
+            log.warning("showcase %s: not enough of today's budget left, kept", handle)
+            return
     sync_steps(handle)
     with Session(get_engine()) as session:
         user = find_user(session, handle)
@@ -170,6 +175,6 @@ def copy_showcase(handle: Handle, session: DbSession, r: RedisConn, me: Optional
         raise ApiError(404, "not_found", f"no showcase plan for {handle}")
     if not guest.valid_guest_id(guest_id):
         guest_id = guest.new_guest_id()
-    guest.RedisPlanStore(r, guest_id).save(found[0].handle, *parsed)
+    guest.RedisPlanStore(r, guest_id, from_showcase=True).save(found[0].handle, *parsed)
     guest.set_guest_cookie(response, guest_id)
     return guest_plan_out(session, guest.load_guest_plan(r, guest_id))

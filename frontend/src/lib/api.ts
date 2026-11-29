@@ -13,7 +13,10 @@ export type PlanItem = components["schemas"]["PlanItemOut"];
 export type RunIn = components["schemas"]["RunIn"];
 export type RunCreated = components["schemas"]["RunCreatedOut"];
 export type ItemAction = components["schemas"]["ItemActionIn"]["action"];
-export type StepEvent = components["schemas"]["StepEvent"];
+// A live step (SSE). OpenAPI only sees it inside the trace, as TraceStepOut, which adds
+// the call + result: the live frame is that step without them.
+export type TraceStep = components["schemas"]["TraceStepOut"];
+export type StepEvent = Omit<TraceStep, "call" | "result">;
 export type DoneEvent = components["schemas"]["DoneEvent"];
 export type Me = components["schemas"]["MeOut"];
 export type Budget = components["schemas"]["BudgetOut"];
