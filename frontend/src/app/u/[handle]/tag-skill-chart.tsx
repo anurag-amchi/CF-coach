@@ -4,7 +4,6 @@
 // (blue) are stronger tags, bars to the left (red) are weaker ones. Plotting raw skills
 // would need an axis that doesn't start at 0, which makes small gaps look huge.
 // A client component because Recharts draws with browser JavaScript (hover, resize).
-import { useSyncExternalStore } from "react";
 import {
   Bar,
   BarChart,
@@ -17,6 +16,7 @@ import {
   YAxis,
 } from "recharts";
 import type { Tag } from "@/lib/api";
+import { useWide } from "@/lib/use-wide";
 
 const ROW_HEIGHT = 24; // px per tag; bars are 14 px thick, the rest is air
 
@@ -161,14 +161,3 @@ function PhoneBars({ rows, limit }: { rows: Row[]; limit: number }) {
   );
 }
 
-// true at 640 px and up. The server can't know the width, so it renders the wide chart
-// (Recharts draws nothing until it measures anyway) and a phone switches after hydration.
-const WIDE = "(min-width: 640px)";
-function subscribe(onChange: () => void) {
-  const m = window.matchMedia(WIDE);
-  m.addEventListener("change", onChange);
-  return () => m.removeEventListener("change", onChange);
-}
-function useWide(): boolean {
-  return useSyncExternalStore(subscribe, () => window.matchMedia(WIDE).matches, () => true);
-}
