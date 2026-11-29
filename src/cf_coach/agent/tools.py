@@ -45,7 +45,8 @@ from cf_coach.agent.schemas import (
 from cf_coach.analytics.attempts import SubmissionRow, build_attempts, load_rows
 from cf_coach.analytics.elo import tag_skills
 from cf_coach.analytics.selection import (
-    DIFFICULTY_GAPS, IGNORED_TAGS, Candidate, ContestPrepStrategy, Difficulty, ProblemRow, Profile,
+    DIFFICULTY_GAPS, IGNORED_TAGS, MIN_ATTEMPTS, Candidate, ContestPrepStrategy, Difficulty,
+    ProblemRow, Profile,
     WeaknessFirstStrategy, band_for, build_profile, is_special, round_skill,
     load_problems, load_solved, running_contest_ids, select_candidates,
 )
@@ -391,7 +392,8 @@ def plan_tag(offer: Offer, p: ProblemRow, profile: Profile, difficulty: Difficul
     return min(fits, key=lambda t: (tag_skill(profile, t), t)) if fits else None
 
 
-MIN_ATTEMPTS = 5     # a tag with fewer attempts is not "measured": its skill is mostly the start value
+# MIN_ATTEMPTS (5 tries = a "measured" tag) lives in analytics/selection.py, so the profile's
+# insight cards (analytics/insights.py) use the same rule; imported above, still exported here.
 
 
 def week_quota(tags: list[TagSkillOut], n: int, avoid: list[str] = ()) -> dict[str, int]:
@@ -421,6 +423,15 @@ def untried_tags(problems: list[ProblemRow], solved: set[tuple[int, str]], tried
     band: 400 -> 800-1000. The most common tags at that level come first (for a beginner:
     math, greedy, implementation...), so a new tag has problems to fill the week.
     """
+    counts = untried_tag_counts(problems, solved, tried, rating, difficulty, avoid)
+    return sorted(counts, key=lambda t: (-counts[t], t))
+
+
+def untried_tag_counts(problems: list[ProblemRow], solved: set[tuple[int, str]],
+                       tried: set[str], rating: int, difficulty: Difficulty = "normal",
+                       avoid: list[str] = ()) -> dict[str, int]:
+    """Each never-tried tag -> how many unsolved problems it has in the user's band.
+    untried_tags orders by this; the profile's "never tried" card also needs the numbers."""
     lo, hi = band_for(rating, difficulty)
     counts: dict[str, int] = {}
     for p in problems:
@@ -430,7 +441,7 @@ def untried_tags(problems: list[ProblemRow], solved: set[tuple[int, str]], tried
         for t in topic_tags(p.tags):
             if t not in tried and t not in avoid:
                 counts[t] = counts.get(t, 0) + 1
-    return sorted(counts, key=lambda t: (-counts[t], t))
+    return counts
 
 
 def week_ladder(quota: dict[str, int], difficulty: Difficulty = "normal") -> dict[str, list[int]]:

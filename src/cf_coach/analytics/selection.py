@@ -54,6 +54,7 @@ DIFFICULTY_GAPS: dict[str, tuple[int, int]] = {
 
 
 MIN_PROBLEM_RATING = 800      # CF's easiest problems; nothing is rated lower
+MIN_ATTEMPTS = 5     # a tag with fewer attempts is not "measured": its skill is mostly the start value
 
 
 def round_skill(skill: float) -> int:

@@ -112,6 +112,15 @@ class TagOut(Out):
     backlog: int                   # unsolved contest problems with this tag
 
 
+class InsightOut(Out):
+    """One profile card, written by code (analytics/insights.py): 0 AI tokens."""
+    kind: Literal["weakest", "strongest", "gives_up", "upsolve", "rusty", "never_tried",
+                  "not_enough_data"]
+    tag: str | None                # the topic the card is about, if any
+    text: str                      # one plain sentence
+    facts: str                     # the numbers behind it
+
+
 class ProfileOut(Out):
     handle: str
     rating: int | None             # None for unrated users
@@ -120,6 +129,7 @@ class ProfileOut(Out):
     backlog_total: int
     median_solve_minutes: float | None
     tags: list[TagOut]             # weakest first, by level
+    insights: list[InsightOut]     # in a fixed order; a rule with nothing to say is left out
 
 
 class SolvedOut(Out):

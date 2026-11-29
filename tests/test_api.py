@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import redis
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -16,7 +17,7 @@ from cf_coach.api.app import app
 from cf_coach.api.common import get_redis, get_session
 from cf_coach.api.contract import ENDPOINTS
 from cf_coach.api.sync_job import lock_key, run_sync, start_sync
-from cf_coach.api.users import profile_out, progress_out
+from cf_coach.api.users import cached_json, never_tried_key, profile_out, progress_out
 from cf_coach.sync.cf_client import CFError
 
 NOW = datetime(2026, 11, 3, tzinfo=timezone.utc)
@@ -70,6 +71,44 @@ def test_tags_are_weakest_first_with_their_level():
 def test_no_submissions_gives_an_empty_profile():
     p = profile_out("newbie", None, NOW, [], NOW)
     assert (p.solved_total, p.backlog_total, p.median_solve_minutes, p.tags) == (0, 0, None, [])
+    assert [i.kind for i in p.insights] == ["not_enough_data"]
+
+
+def test_profile_has_insight_cards():
+    p = profile_out("someone", 1400, NOW, ROWS, NOW, never_tried={"bitmasks": 40})
+    kinds = [i.kind for i in p.insights]
+    # ROWS: every tag has < 5 tries; 2000B is in the backlog; the last AC was 29 days ago
+    assert kinds == ["not_enough_data", "upsolve", "never_tried"]
+    assert all(i.text and i.facts for i in p.insights)
+
+
+def test_profile_rusty_card_uses_the_last_accepted_submission():
+    rows = [sub("OK", 2000, "A", 1500, ("dp",), days_ago=100),
+            sub("WRONG_ANSWER", 2000, "B", 1500, ("dp",), days_ago=1)]   # a WA is not a solve
+    p = profile_out("someone", 1400, NOW, rows, NOW)
+    assert "rusty" in [i.kind for i in p.insights]
+
+
+def test_never_tried_counts_are_cached_per_sync():
+    r, calls = FakeRedis(), []
+    def compute():
+        calls.append(1)
+        return {"geometry": 31}
+    key = never_tried_key("TitanCoder1258", NOW)
+    assert cached_json(r, key, compute) == {"geometry": 31}
+    assert cached_json(r, key, compute) == {"geometry": 31}
+    assert len(calls) == 1                                  # the problemset was read once
+    assert never_tried_key("titancoder1258", NOW) == key    # handles are case-insensitive
+    assert never_tried_key("TitanCoder1258", NOW + timedelta(minutes=1)) != key   # new sync
+
+
+def test_never_tried_cache_down_still_answers():
+    class DownRedis:
+        def get(self, key):
+            raise redis.RedisError("connection refused")
+        def set(self, *args, **kwargs):
+            raise redis.RedisError("connection refused")
+    assert cached_json(DownRedis(), "k", lambda: {"dsu": 40}) == {"dsu": 40}
 
 
 # ---------- the error shape, through the real app ----------
@@ -115,6 +154,10 @@ class FakeRedis:
 
 @pytest.fixture
 def client():
+    # Redis is faked by default: the profile route reads its never-tried cache from it, and
+    # FastAPI builds a route's dependencies even for a 422. Without this, those tests needed
+    # REDIS_URL from .env (same trap as #75; found by running with PYTHON_DOTENV_DISABLED=1).
+    app.dependency_overrides[get_redis] = lambda: FakeRedis()
     yield TestClient(app, raise_server_exceptions=False)
     app.dependency_overrides.clear()
 

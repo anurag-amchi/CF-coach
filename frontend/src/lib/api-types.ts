@@ -312,6 +312,23 @@ export interface components {
         ErrorOut: {
             error: components["schemas"]["ErrorBody"];
         };
+        /**
+         * InsightOut
+         * @description One profile card, written by code (analytics/insights.py): 0 AI tokens.
+         */
+        InsightOut: {
+            /** Facts */
+            facts: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "weakest" | "strongest" | "gives_up" | "upsolve" | "rusty" | "never_tried" | "not_enough_data";
+            /** Tag */
+            tag: string | null;
+            /** Text */
+            text: string;
+        };
         /** ItemActionIn */
         ItemActionIn: {
             /**
@@ -400,6 +417,8 @@ export interface components {
             backlog_total: number;
             /** Handle */
             handle: string;
+            /** Insights */
+            insights: components["schemas"]["InsightOut"][];
             /** Median Solve Minutes */
             median_solve_minutes: number | null;
             /** Rating */

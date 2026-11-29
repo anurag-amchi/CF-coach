@@ -9,20 +9,28 @@ Try it:  uv run python -m cf_coach.api.app   then open
 Design reasons: docs/decisions.md #58, #59.
 """
 
+import json
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from statistics import median
 
+import redis
 from fastapi import APIRouter
 
-from cf_coach.agent.tools import first_solves_since, problem_id, skill_changes, topic_tags
+from cf_coach.agent.tools import (
+    first_solves_since, problem_id, skill_changes, topic_tags, untried_tag_counts,
+)
 from cf_coach.analytics.attempts import SubmissionRow, build_attempts, load_rows
 from cf_coach.analytics.elo import tag_skills
-from cf_coach.analytics.selection import IGNORED_TAGS, is_special, round_skill
+from cf_coach.analytics.insights import build_insights
+from cf_coach.analytics.selection import (
+    IGNORED_TAGS, is_special, load_problems, load_solved, round_skill,
+)
 from cf_coach.analytics.signals import TagSignals, contest_solve_times, tag_signals, upsolve_backlog
 from cf_coach.analytics.tag_profile import DEFAULT_START_RATING
 from cf_coach.api.common import ERRORS, ApiError, DbSession, Handle, RedisConn, synced_user
 from cf_coach.api.contract import (
-    ProfileOut, ProgressOut, SolvedOut, SyncStatusOut, TagChangeOut, TagOut,
+    InsightOut, ProfileOut, ProgressOut, SolvedOut, SyncStatusOut, TagChangeOut, TagOut,
 )
 from cf_coach import worker
 from cf_coach.api.sync_job import start_sync, sync_status
@@ -53,14 +61,18 @@ def get_sync(handle: Handle, session: DbSession, r: RedisConn) -> SyncStatusOut:
 
 
 def profile_out(handle: str, rating: int | None, synced_at: datetime,
-                rows: list[SubmissionRow], now: datetime) -> ProfileOut:
+                rows: list[SubmissionRow], now: datetime,
+                never_tried: dict[str, int] | None = None) -> ProfileOut:
     """The profile page's numbers, from one user's submissions (joined with problems).
 
     Computed from the rows on each request, like find_problems does, so the page shows
-    the same skills the plan's facts lines use.
+    the same skills the plan's facts lines use. `never_tried` = tag -> unsolved problems at
+    the user's level, for tags they never attempted (needs the problemset: the route
+    works it out).
     """
     start = rating if rating is not None else DEFAULT_START_RATING   # unrated -> 1400
-    skills = tag_skills(build_attempts(rows, now), start)
+    attempts = build_attempts(rows, now)
+    skills = tag_skills(attempts, start)
     signals = tag_signals(rows, now)
 
     # The same backlog get_upsolve_backlog shows the agent: special rounds left out (#57)
@@ -83,21 +95,61 @@ def profile_out(handle: str, rating: int | None, synced_at: datetime,
             backlog=backlog_by_tag.get(tag, 0)))
 
     minutes = [m for _, m in contest_solve_times(rows)]
+    last_ac = max((r.created_at for r in rows if r.verdict == "OK"), default=None)
+    cards = build_insights(tags, rating, backlog, last_ac, never_tried or {}, len(attempts), now)
     return ProfileOut(
         handle=handle, rating=rating, synced_at=synced_at,
         solved_total=len({(r.contest_id, r.idx) for r in rows if r.verdict == "OK"}),
         backlog_total=len(backlog),
         median_solve_minutes=round(median(minutes), 1) if minutes else None,
-        tags=tags)
+        tags=tags,
+        insights=[InsightOut(kind=c.kind, tag=c.tag, text=c.text, facts=c.facts) for c in cards])
+
+
+NEVER_TRIED_TTL_S = 24 * 3600     # the problemset changes once a day (worker refresh, #69)
+
+
+def never_tried_key(handle: str, synced_at: datetime) -> str:
+    """One cache entry per handle per sync: a new sync can change what's tried or solved."""
+    return f"profile:never_tried:{handle.lower()}:{int(synced_at.timestamp())}"
+
+
+def cached_json(r, key: str, compute: Callable[[], dict]) -> dict:
+    """compute() once, then read it back from Redis. Redis down -> just compute: the card
+    is a nice-to-have and must never break the profile."""
+    try:
+        raw = r.get(key)
+        if raw is not None:
+            return json.loads(raw)
+    except redis.RedisError:
+        return compute()
+    value = compute()
+    try:
+        r.set(key, json.dumps(value), ex=NEVER_TRIED_TTL_S)
+    except redis.RedisError:
+        pass
+    return value
 
 
 @router.get("/{handle}/profile", responses=ERRORS)
-def get_profile(handle: Handle, session: DbSession) -> ProfileOut:
+def get_profile(handle: Handle, session: DbSession, r: RedisConn) -> ProfileOut:
     # A plain `def`, not `async def`: SQLAlchemy's session blocks while it waits for
     # Postgres, so FastAPI runs this in a worker thread and the server stays free.
     user = synced_user(session, handle)
-    return profile_out(user.handle, user.rating, user.synced_at,
-                       load_rows(session, user.handle), datetime.now(timezone.utc))
+    rows = load_rows(session, user.handle)
+    now = datetime.now(timezone.utc)
+    start = user.rating if user.rating is not None else DEFAULT_START_RATING
+
+    def never_tried() -> dict:
+        # "tried" = the tags that have a skill, as in the starter week (#56): CE / SKIPPED-
+        # only submissions don't count. Reading the 11.5k-row problemset is ~350 ms, so the
+        # result is cached per sync.
+        tried = set(tag_skills(build_attempts(rows, now), start))
+        return untried_tag_counts(load_problems(session), load_solved(session, user.handle),
+                                  tried, start)
+
+    counts = cached_json(r, never_tried_key(user.handle, user.synced_at), never_tried)
+    return profile_out(user.handle, user.rating, user.synced_at, rows, now, counts)
 
 
 # ---------- progress ----------

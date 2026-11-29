@@ -7,3 +7,6 @@ node_modules/
 .next/
 next-env.d.ts
 firebase.js
+# design mockups and browser-test logs (local only)
+.superpowers/
+.playwright-mcp/

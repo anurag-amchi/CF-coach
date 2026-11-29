@@ -138,6 +138,51 @@
         "title": "ErrorOut",
         "type": "object"
       },
+      "InsightOut": {
+        "description": "One profile card, written by code (analytics/insights.py): 0 AI tokens.",
+        "properties": {
+          "facts": {
+            "title": "Facts",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "weakest",
+              "strongest",
+              "gives_up",
+              "upsolve",
+              "rusty",
+              "never_tried",
+              "not_enough_data"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "tag",
+          "text",
+          "facts"
+        ],
+        "title": "InsightOut",
+        "type": "object"
+      },
       "ItemActionIn": {
         "additionalProperties": false,
         "properties": {
@@ -377,6 +422,13 @@
             "title": "Handle",
             "type": "string"
           },
+          "insights": {
+            "items": {
+              "$ref": "#/components/schemas/InsightOut"
+            },
+            "title": "Insights",
+            "type": "array"
+          },
           "median_solve_minutes": {
             "anyOf": [
               {
@@ -423,7 +475,8 @@
           "solved_total",
           "backlog_total",
           "median_solve_minutes",
-          "tags"
+          "tags",
+          "insights"
         ],
         "title": "ProfileOut",
         "type": "object"
