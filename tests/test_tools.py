@@ -434,7 +434,7 @@ def test_save_stores_the_enforced_constraints_and_the_worked_out_items(monkeypat
     out = save_plan(ctx, SavePlanInput(items=[item("2000a")]))   # model: hours=None
     assert out.plan_id == 42 and ctx.saved_plan_id == 42
     assert session.added[0].constraints == {"hours": 4, "avoid_tags": ["geometry"],
-                                            "difficulty": "normal"}
+                                            "difficulty": "normal", "made_by": "ai"}
     # the JSON the plans row gets: the code's id spelling, tag, rating, gap and facts;
     # the model's reason
     assert session.added[0].items == [

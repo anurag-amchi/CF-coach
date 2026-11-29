@@ -470,3 +470,14 @@ def test_a_guest_cant_adjust(api):
     who["me"] = None
     resp = post(client, kind="adjust", plan_id="g_x", request="swap one")
     assert resp.status_code == 401 and resp.json()["error"]["code"] == "sign_in_required"
+
+
+def test_a_showcase_trace_is_readable_by_anyone(api, monkeypatch):
+    """The landing page replays a showcase run for visitors with no cookie at all (#90)."""
+    client, r, who = api
+    who["me"] = None
+    from cf_coach.api import runs
+    monkeypatch.setattr(runs, "load_trace_row", lambda session, run_id: trace_row("showcase"))
+    assert client.get("/api/runs/r_1").status_code == 200
+    monkeypatch.setattr(runs, "load_trace_row", lambda session, run_id: trace_row("u1"))
+    assert client.get("/api/runs/r_1").status_code == 404            # others' stay private

@@ -15,7 +15,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -26,8 +26,9 @@ from cf_coach.analytics.selection import (
 )
 from cf_coach.api import item_actions
 from cf_coach.api.auth import AUTH_ERRORS, CurrentAccount, OptionalAccount, SignedIn
-from cf_coach.api.common import ApiError, DbSession, RedisConn
-from cf_coach.api.contract import ItemActionIn, PlanItemOut, PlanOut, PlansOut
+from cf_coach.api import guest
+from cf_coach.api.common import ApiError, DbSession, RedisConn, synced_user
+from cf_coach.api.contract import CodePlanIn, ItemActionIn, PlanItemOut, PlanOut, PlansOut
 from cf_coach.api.guest import GuestCookie, GuestPlan, load_guest_plan, save_guest_items
 from cf_coach.db.models import Plan, Problem
 
@@ -70,16 +71,26 @@ def plan_out(plan_id: int | str, handle: str, created_at, constraints: SavedCons
             tag=i.tag, rating=i.rating, gap=i.gap, facts=i.facts, reason=i.reason,
             solved=(i.contest_id, i.idx) in solved,
         ) for i in items],          # stored easiest first (#36): keep that order
-        saved=expires_at is None, expires_at=expires_at)
+        saved=expires_at is None, expires_at=expires_at, made_by=constraints.made_by)
 
 
 # ---------- DB reads (the tests replace these three) ----------
 
-def load_plans(session: Session, handle: str, active_only: bool, limit: int) -> list[Plan]:
-    query = select(Plan).where(func.lower(Plan.handle) == handle.lower())
+SHOWCASE_STATUSES = ("showcase", "showcase_old")   # api/showcase.py (#90): never an account's
+
+
+def plans_query(handle: str, active_only: bool):
+    """A handle's plans, newest first. Showcase rows share the handle (anyone can link
+    `tourist`) but never show up as an account's plan or history."""
+    query = (select(Plan).where(func.lower(Plan.handle) == handle.lower())
+             .where(Plan.status.not_in(SHOWCASE_STATUSES)))
     if active_only:
         query = query.where(Plan.status == "active")
-    return list(session.scalars(query.order_by(Plan.id.desc()).limit(limit)))
+    return query.order_by(Plan.id.desc())
+
+
+def load_plans(session: Session, handle: str, active_only: bool, limit: int) -> list[Plan]:
+    return list(session.scalars(plans_query(handle, active_only).limit(limit)))
 
 
 def load_names(session: Session, keys: set[tuple[int, str]]) -> dict[tuple[int, str], str]:
@@ -214,3 +225,60 @@ def post_item_action(item_id: str, body: ItemActionIn, session: DbSession, r: Re
     row.items = [i.model_dump() for i in new]
     session.commit()
     return plans_out(session, [row])[0]
+
+
+# ---------- the code-only plan (#89): when the AI can't run ----------
+
+CODE_PLANS_PER_IP = 10      # a guest's code plans per IP per UTC day: 0 tokens, but up to
+                            # 15 problemset searches each, so not unlimited
+
+
+def code_plan_for(session, r, handle: str, body: CodePlanIn, store) -> int | str | None:
+    """Build and save the plan (agent/code_plan.py). Tests replace this (it needs Postgres).
+    `store` None = the account's plans table; a RedisPlanStore = the guest's slot."""
+    from cf_coach.agent.code_plan import make_code_plan
+    from cf_coach.agent.request import DEFAULT_COUNT
+    from cf_coach.agent.schemas import PlanConstraints
+    from cf_coach.agent.tools import ToolContext
+
+    ctx = ToolContext(
+        handle, session, datetime.now(timezone.utc),
+        running_contests=item_actions.running_contests_cached(r), plan_store=store,
+        user_constraints=PlanConstraints(hours=body.hours, avoid_tags=body.avoid_tags),
+        difficulty=body.difficulty,
+        count=DEFAULT_COUNT if body.hours is None else None)   # as plan_limits does
+    return make_code_plan(ctx)
+
+
+@router.post("/code", status_code=201, responses=AUTH_ERRORS)
+def post_code_plan(body: CodePlanIn, session: DbSession, r: RedisConn, me: OptionalAccount,
+                   request: Request, response: Response,
+                   guest_id: GuestCookie = None) -> PlanOut:
+    """A plan made by code alone: the page asks for it when POST /api/runs is refused for
+    budget reasons or the AI run fails. 0 tokens, so no budget check, and a guest's free
+    AI plan isn't used up (it has its own, bigger cap)."""
+    if me is not None:
+        own = account_handle(me)
+        if body.handle.lower() != own.lower():
+            raise ApiError(422, "validation", f"you can only plan for your own handle ({own})")
+        handle = synced_user(session, own).handle
+        plan_id = code_plan_for(session, r, handle, body, None)
+        if plan_id is None:
+            raise ApiError(404, "not_found", "not enough problems in your band for a week")
+        return plans_out(session, [session.get(Plan, plan_id)])[0]
+
+    handle = synced_user(session, body.handle).handle          # 404 if never synced
+    if not guest.valid_guest_id(guest_id):
+        guest_id = guest.new_guest_id()
+    now = datetime.now(timezone.utc)
+    ip = guest.client_ip(request.client.host if request.client else None,
+                         request.headers.get("x-forwarded-for"), guest.trusted_proxy_hops())
+    retry_after = guest.take_daily_slot(r, guest.code_ip_key(ip, now), CODE_PLANS_PER_IP, now)
+    if retry_after is not None:
+        raise ApiError(429, "guest_limit", "that's enough plans for today; sign in for more",
+                       retry_after_s=retry_after)
+    plan_id = code_plan_for(session, r, handle, body, guest.RedisPlanStore(r, guest_id))
+    if plan_id is None:
+        raise ApiError(404, "not_found", "not enough problems in your band for a week")
+    guest.set_guest_cookie(response, guest_id)
+    return guest_plan_out(session, load_guest_plan(r, guest_id))

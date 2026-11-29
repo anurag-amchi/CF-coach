@@ -189,6 +189,7 @@ class PlanOut(Out):
     items: list[PlanItemOut]       # easiest first
     saved: bool                    # False = a guest plan, gone at expires_at
     expires_at: datetime | None
+    made_by: Literal["ai", "code"] = "ai"   # code = made without the AI (budget out, #89)
 
 
 class ItemActionIn(In):
@@ -202,6 +203,15 @@ class PlansOut(Out):
 
 
 # ---------- Agent runs (slices 6, 9) ----------
+
+class CodePlanIn(In):
+    """A code-only plan (#89): the AI plan's settings, without the request text (parsing
+    text costs tokens). Used when the AI can't run."""
+    handle: str = Field(min_length=3, max_length=24, pattern=HANDLE_PATTERN)
+    difficulty: Difficulty = "normal"
+    hours: int | None = Field(None, ge=1, le=40)
+    avoid_tags: list[str] = Field(default_factory=list, max_length=20)
+
 
 class RunIn(In):
     # plan: build a new plan (guests may, once a day)
@@ -288,6 +298,22 @@ class RunOut(Out):
     done: DoneEvent
 
 
+class ShowcaseOut(Out):
+    """A showcase handle's stored AI plan (#90), shown at once with when it was made, and
+    its run for the labelled replay (GET /api/runs/{run_id} is public for these)."""
+    handle: str
+    plan: PlanOut
+    run_id: str
+    recorded_at: datetime
+    steps: int                     # LLM calls the run made
+    tokens: int
+    latency_ms: int                # the real run's time; the replay spreads it evenly
+
+
+class ShowcasesOut(Out):
+    showcases: list[ShowcaseOut]   # in SHOWCASE_HANDLES order; ones with no stored plan left out
+
+
 class BudgetOut(Out):
     day: date
     used_tokens: int               # by everyone today
@@ -336,6 +362,13 @@ ENDPOINTS = [
     # plans
     Endpoint("GET", "/api/plans/current", "guest_ok", None, PlanOut, 200, "5",
              "account: its active plan; guest: the plan in Redis"),
+    Endpoint("POST", "/api/plans/code", "guest_ok", CodePlanIn, PlanOut, 201, "design-4",
+             "a code-only plan when the AI can't run; 0 tokens; guests 10 per IP per day"),
+    Endpoint("GET", "/api/showcase", "public", None, ShowcasesOut, 200, "design-5",
+             "the showcase handles that have a stored plan"),
+    Endpoint("GET", "/api/showcase/{handle}", "public", None, ShowcaseOut, 200, "design-5"),
+    Endpoint("POST", "/api/showcase/{handle}/copy", "guest_ok", None, PlanOut, 200,
+             "design-5", "guests only: a copy in their slot, so the buttons work on it"),
     Endpoint("POST", "/api/plans/current/items/{item_id}", "guest_ok", ItemActionIn, PlanOut,
              200, "7", "swap / easier / harder, 0 tokens"),
     Endpoint("GET", "/api/plans", "account", None, PlansOut, 200, "5", "saved plans"),

@@ -254,3 +254,80 @@ def test_save_run_logs_no_plan_id_for_a_guest_plan():
     assert s.run.plan_id is None                         # agent_runs.plan_id is an FK to plans
     save_run(s, "TitanCoder1258", RunResult(**base, plan_id=9))
     assert s.run.plan_id == 9
+
+
+# ---------- the code-only plan (#89): POST /api/plans/code, 0 tokens ----------
+
+class CountingRedis(FakeRedis):
+    """FakeRedis + the counter calls the daily caps make (INCR / EXPIRE)."""
+    def incr(self, key):
+        self.data[key] = int(self.data.get(key, 0)) + 1
+        return self.data[key]
+
+    def expire(self, key, seconds):
+        self.ex[key] = seconds
+        return True
+
+
+@pytest.fixture
+def code_client(client, monkeypatch):
+    c, seen = client
+    seen["redis"] = CountingRedis()
+    # a synced user row; the route reads only .handle (CF's spelling)
+    monkeypatch.setattr(plans, "synced_user", lambda session, handle: Plan(handle="TitanCoder1258"))
+    seen["calls"] = []
+
+    def fake_code_plan(session, r, handle, body, store):
+        seen["calls"].append((handle, body.difficulty, store))
+        if seen.get("unfillable"):
+            return None
+        return store.save(handle, SavedConstraints(made_by="code"), saved_items())
+    monkeypatch.setattr(plans, "code_plan_for", fake_code_plan)
+    return c, seen
+
+
+def test_plan_out_says_who_made_the_plan():
+    c, items = plans.read_plan(NEW, [item(2000, "B", 1400, 0)])
+    assert plans.plan_out(1, "x", WHEN, c, items, {}, set()).made_by == "ai"   # old rows
+    c, items = plans.read_plan({**NEW, "made_by": "code"}, [item(2000, "B", 1400, 0)])
+    assert plans.plan_out(1, "x", WHEN, c, items, {}, set()).made_by == "code"
+
+
+def test_a_guest_code_plan_goes_to_the_guest_slot(code_client):
+    c, seen = code_client
+    signed_in(None)
+    r = c.post("/api/plans/code", json={"handle": "titancoder1258"})
+    assert r.status_code == 201
+    body = r.json()
+    assert body["made_by"] == "code" and body["saved"] is False and body["id"].startswith("g_")
+    assert c.cookies.get(guest.GUEST_COOKIE)                  # the guest cookie is set
+    assert not any(k.startswith("guest:ip:") for k in seen["redis"].data)   # AI slot untouched
+
+
+def test_guests_get_ten_code_plans_a_day(code_client):
+    c, seen = code_client
+    signed_in(None)
+    for _ in range(plans.CODE_PLANS_PER_IP):
+        assert c.post("/api/plans/code", json={"handle": "TitanCoder1258"}).status_code == 201
+    r = c.post("/api/plans/code", json={"handle": "TitanCoder1258"})
+    assert r.status_code == 429 and r.json()["error"]["code"] == "guest_limit"
+    assert r.json()["error"]["retry_after_s"] > 0
+    assert len(seen["calls"]) == plans.CODE_PLANS_PER_IP      # the 11th built nothing
+
+
+def test_an_account_makes_code_plans_for_its_own_handle_only(code_client):
+    c, seen = code_client
+    signed_in(me())
+    r = c.post("/api/plans/code", json={"handle": "tourist"})
+    assert r.status_code == 422 and "your own handle" in r.json()["error"]["message"]
+    assert seen["calls"] == []
+
+
+def test_a_week_that_cant_be_filled_is_404(code_client):
+    c, seen = code_client
+    seen["unfillable"] = True
+    signed_in(None)
+    r = c.post("/api/plans/code", json={"handle": "TitanCoder1258", "difficulty": "harder"})
+    assert r.status_code == 404
+    assert r.json()["error"]["message"] == "not enough problems in your band for a week"
+    assert seen["calls"][0][1] == "harder"                   # the settings reach the plan

@@ -48,6 +48,17 @@ def problemset_refresh_due(r: redis.Redis, now: datetime) -> bool:
     return bool(r.set(refresh_key(now), "queued", nx=True, ex=REFRESH_DONE_S))
 
 
+SHOWCASE_DONE_S = 8 * 86400    # "this week's showcase refresh is queued": kept past the week
+
+
+def showcase_due(r: redis.Redis, now: datetime) -> bool:
+    """True once per ISO week (Monday to Sunday, UTC), for one worker only: the same SET NX
+    trick as the daily problemset refresh. ~7k tokens per showcase handle (#90)."""
+    year, week, _ = now.isocalendar()
+    return bool(r.set(f"showcase:refreshed:{year}-W{week:02d}", "queued", nx=True,
+                      ex=SHOWCASE_DONE_S))
+
+
 def enqueue(r: redis.Redis, kind: str, **args) -> None:
     """Add a job at the tail of the queue. args must be JSON-ready (str, int, dict...)."""
     r.rpush(QUEUE, json.dumps({"kind": kind, "args": args, "queued_at": time.time()}))
@@ -67,6 +78,9 @@ def dispatch(r: redis.Redis, job: dict) -> None:
                 RunIn.model_validate(args["body"]), args.get("guest_id"))
     elif kind == "problemset":
         refresh_problemset(r)
+    elif kind == "showcase":
+        from cf_coach.api.showcase import make_showcase
+        make_showcase(r, args["handle"])
     else:
         log.error("unknown job kind %r: dropped", kind)
 
@@ -118,8 +132,13 @@ def main() -> None:
         while True:
             try:
                 # checked between jobs (at least every WAIT_S); queued, so it waits its turn
-                if problemset_refresh_due(r, datetime.now(timezone.utc)):
+                now = datetime.now(timezone.utc)
+                if problemset_refresh_due(r, now):
                     enqueue(r, "problemset")
+                if showcase_due(r, now):
+                    from cf_coach.api.showcase import showcase_handles
+                    for handle in showcase_handles():
+                        enqueue(r, "showcase", handle=handle)
                 run_one(r)
             except redis.RedisError as e:
                 # Redis restarted or the network blinked: wait and try again instead of

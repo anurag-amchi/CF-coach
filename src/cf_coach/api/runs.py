@@ -138,10 +138,12 @@ def get_run(run_id: str, session: DbSession, me: OptionalAccount,
             guest_id: GuestCookie = None) -> RunOut:
     """"How this plan was made": each tool step and the run's cost, from Postgres, so it
     still works after the run's Redis keys have expired. Only the run's owner may read
-    it; anyone else (or a run that is still going) gets 404."""
+    it; anyone else (or a run that is still going) gets 404. A showcase run (#90) is
+    public: the landing page replays it for visitors with no cookie."""
+    from cf_coach.api.showcase import SHOWCASE_OWNER
     who = caller(me, guest_id)
-    row = load_trace_row(session, run_id) if who else None
-    if row is None or row.owner != who:
+    row = load_trace_row(session, run_id)
+    if row is None or (row.owner != SHOWCASE_OWNER and (who is None or row.owner != who)):
         raise ApiError(404, "not_found", "no such run (or it hasn't finished yet)")
     return run_job.trace_out(run_id, row.kind or "plan", row.created_at, row.steps,
                              row.outcome, row.input_tokens, row.output_tokens, row.latency_ms,

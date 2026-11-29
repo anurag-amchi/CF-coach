@@ -163,21 +163,31 @@ def seconds_to_midnight(now: datetime) -> int:
     return max(1, int((tomorrow - now).total_seconds()))
 
 
-def take_guest_slot(r: redis.Redis, ip: str, now: datetime) -> int | None:
-    """Count one guest plan run for this IP today. None = allowed; a number = over the cap,
-    the seconds until it resets (for retry_after_s).
+def code_ip_key(ip: str, now: datetime) -> str:
+    """The code-only plans' counter (#89): apart from the AI plan's, so one never uses up
+    the other."""
+    return f"guest:code:{ip}:{now.date().isoformat()}"
+
+
+def take_daily_slot(r: redis.Redis, key: str, cap: int, now: datetime) -> int | None:
+    """Count one use of a per-day cap. None = allowed; a number = over the cap, the
+    seconds until it resets (for retry_after_s).
 
     INCR is atomic: two requests at the same moment get 1 and 2, never 1 and 1, so a
     "read the count, then write count+1" race can't let both through.
     """
-    key = ip_key(ip, now)
     count = r.incr(key)
     if count == 1:
-        # the first run today: the key deletes itself after midnight (+60 s of margin)
+        # the first use today: the key deletes itself after midnight (+60 s of margin)
         r.expire(key, seconds_to_midnight(now) + 60)
-    if count > GUEST_PLANS_PER_DAY:
+    if count > cap:
         return seconds_to_midnight(now)
     return None
+
+
+def take_guest_slot(r: redis.Redis, ip: str, now: datetime) -> int | None:
+    """Count one guest AI plan run for this IP today (see take_daily_slot)."""
+    return take_daily_slot(r, ip_key(ip, now), GUEST_PLANS_PER_DAY, now)
 
 
 def give_back_guest_slot(r: redis.Redis, ip: str, now: datetime) -> None:

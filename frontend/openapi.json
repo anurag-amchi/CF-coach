@@ -37,6 +37,55 @@
         "title": "BudgetOut",
         "type": "object"
       },
+      "CodePlanIn": {
+        "additionalProperties": false,
+        "description": "A code-only plan (#89): the AI plan's settings, without the request text (parsing\ntext costs tokens). Used when the AI can't run.",
+        "properties": {
+          "avoid_tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Avoid Tags",
+            "type": "array"
+          },
+          "difficulty": {
+            "default": "normal",
+            "enum": [
+              "easier",
+              "normal",
+              "harder"
+            ],
+            "title": "Difficulty",
+            "type": "string"
+          },
+          "handle": {
+            "maxLength": 24,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_.-]+$",
+            "title": "Handle",
+            "type": "string"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "maximum": 40.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "title": "CodePlanIn",
+        "type": "object"
+      },
       "DoneEvent": {
         "properties": {
           "input_tokens": {
@@ -372,6 +421,15 @@
             "title": "Items",
             "type": "array"
           },
+          "made_by": {
+            "default": "ai",
+            "enum": [
+              "ai",
+              "code"
+            ],
+            "title": "Made By",
+            "type": "string"
+          },
           "saved": {
             "title": "Saved",
             "type": "boolean"
@@ -688,6 +746,66 @@
           "id_token"
         ],
         "title": "SessionIn",
+        "type": "object"
+      },
+      "ShowcaseOut": {
+        "description": "A showcase handle's stored AI plan (#90), shown at once with when it was made, and\nits run for the labelled replay (GET /api/runs/{run_id} is public for these).",
+        "properties": {
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanOut"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "steps": {
+            "title": "Steps",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handle",
+          "plan",
+          "run_id",
+          "recorded_at",
+          "steps",
+          "tokens",
+          "latency_ms"
+        ],
+        "title": "ShowcaseOut",
+        "type": "object"
+      },
+      "ShowcasesOut": {
+        "properties": {
+          "showcases": {
+            "items": {
+              "$ref": "#/components/schemas/ShowcaseOut"
+            },
+            "title": "Showcases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "showcases"
+        ],
+        "title": "ShowcasesOut",
         "type": "object"
       },
       "SolvedOut": {
@@ -1482,6 +1600,122 @@
         ]
       }
     },
+    "/api/plans/code": {
+      "post": {
+        "description": "A plan made by code alone: the page asks for it when POST /api/runs is refused for\nbudget reasons or the AI run fails. 0 tokens, so no budget check, and a guest's free\nAI plan isn't used up (it has its own, bigger cap).",
+        "operationId": "post_code_plan_api_plans_code_post",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "cfc_guest",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cfc Guest"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "cfc_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cfc Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodePlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Post Code Plan",
+        "tags": [
+          "plans"
+        ]
+      }
+    },
     "/api/plans/current": {
       "get": {
         "operationId": "get_current_plan_api_plans_current_get",
@@ -1880,7 +2114,7 @@
     },
     "/api/runs/{run_id}": {
       "get": {
-        "description": "\"How this plan was made\": each tool step and the run's cost, from Postgres, so it\nstill works after the run's Redis keys have expired. Only the run's owner may read\nit; anyone else (or a run that is still going) gets 404.",
+        "description": "\"How this plan was made\": each tool step and the run's cost, from Postgres, so it\nstill works after the run's Redis keys have expired. Only the run's owner may read\nit; anyone else (or a run that is still going) gets 404. A showcase run (#90) is\npublic: the landing page replays it for visitors with no cookie.",
         "operationId": "get_run_api_runs__run_id__get",
         "parameters": [
           {
@@ -2119,6 +2353,240 @@
         "summary": "Get Run Events",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/api/showcase": {
+      "get": {
+        "operationId": "get_showcases_api_showcase_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShowcasesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Get Showcases",
+        "tags": [
+          "showcase"
+        ]
+      }
+    },
+    "/api/showcase/{handle}": {
+      "get": {
+        "operationId": "get_showcase_api_showcase__handle__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "maxLength": 24,
+              "minLength": 3,
+              "pattern": "^[A-Za-z0-9_.-]+$",
+              "title": "Handle",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShowcaseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Get Showcase",
+        "tags": [
+          "showcase"
+        ]
+      }
+    },
+    "/api/showcase/{handle}/copy": {
+      "post": {
+        "description": "Put a copy of the stored plan in the guest's own slot (replacing what was there),\nso swap / easier / harder change the copy. The stored showcase plan never changes.\nAccounts plan only for their own handle (#63), so they can't.",
+        "operationId": "copy_showcase_api_showcase__handle__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "maxLength": 24,
+              "minLength": 3,
+              "pattern": "^[A-Za-z0-9_.-]+$",
+              "title": "Handle",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "cfc_guest",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cfc Guest"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "cfc_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cfc Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Copy Showcase",
+        "tags": [
+          "showcase"
         ]
       }
     },

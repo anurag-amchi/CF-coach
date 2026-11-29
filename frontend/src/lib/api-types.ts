@@ -93,6 +93,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plans/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Code Plan
+         * @description A plan made by code alone: the page asks for it when POST /api/runs is refused for
+         *     budget reasons or the AI run fails. 0 tokens, so no budget check, and a guest's free
+         *     AI plan isn't used up (it has its own, bigger cap).
+         */
+        post: operations["post_code_plan_api_plans_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/current": {
         parameters: {
             query?: never;
@@ -176,7 +198,8 @@ export interface paths {
          * Get Run
          * @description "How this plan was made": each tool step and the run's cost, from Postgres, so it
          *     still works after the run's Redis keys have expired. Only the run's owner may read
-         *     it; anyone else (or a run that is still going) gets 404.
+         *     it; anyone else (or a run that is still going) gets 404. A showcase run (#90) is
+         *     public: the landing page replays it for visitors with no cookie.
          */
         get: operations["get_run_api_runs__run_id__get"];
         put?: never;
@@ -198,6 +221,62 @@ export interface paths {
         get: operations["get_run_events_api_runs__run_id__events_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/showcase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Showcases */
+        get: operations["get_showcases_api_showcase_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/showcase/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Showcase */
+        get: operations["get_showcase_api_showcase__handle__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/showcase/{handle}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy Showcase
+         * @description Put a copy of the stored plan in the guest's own slot (replacing what was there),
+         *     so swap / easier / harder change the copy. The stored showcase plan never changes.
+         *     Accounts plan only for their own handle (#63), so they can't.
+         */
+        post: operations["copy_showcase_api_showcase__handle__copy_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -290,6 +369,25 @@ export interface components {
             guest_plans_left: number | null;
             /** Used Tokens */
             used_tokens: number;
+        };
+        /**
+         * CodePlanIn
+         * @description A code-only plan (#89): the AI plan's settings, without the request text (parsing
+         *     text costs tokens). Used when the AI can't run.
+         */
+        CodePlanIn: {
+            /** Avoid Tags */
+            avoid_tags?: string[];
+            /**
+             * Difficulty
+             * @default normal
+             * @enum {string}
+             */
+            difficulty: "easier" | "normal" | "harder";
+            /** Handle */
+            handle: string;
+            /** Hours */
+            hours?: number | null;
         };
         /** DoneEvent */
         DoneEvent: {
@@ -418,6 +516,12 @@ export interface components {
             id: string;
             /** Items */
             items: components["schemas"]["PlanItemOut"][];
+            /**
+             * Made By
+             * @default ai
+             * @enum {string}
+             */
+            made_by: "ai" | "code";
             /** Saved */
             saved: boolean;
             /** Summary */
@@ -521,6 +625,34 @@ export interface components {
         SessionIn: {
             /** Id Token */
             id_token: string;
+        };
+        /**
+         * ShowcaseOut
+         * @description A showcase handle's stored AI plan (#90), shown at once with when it was made, and
+         *     its run for the labelled replay (GET /api/runs/{run_id} is public for these).
+         */
+        ShowcaseOut: {
+            /** Handle */
+            handle: string;
+            /** Latency Ms */
+            latency_ms: number;
+            plan: components["schemas"]["PlanOut"];
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Run Id */
+            run_id: string;
+            /** Steps */
+            steps: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /** ShowcasesOut */
+        ShowcasesOut: {
+            /** Showcases */
+            showcases: components["schemas"]["ShowcaseOut"][];
         };
         /** SolvedOut */
         SolvedOut: {
@@ -1013,6 +1145,78 @@ export interface operations {
             };
         };
     };
+    post_code_plan_api_plans_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                cfc_guest?: string | null;
+                cfc_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodePlanIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     get_current_plan_api_plans_current_get: {
         parameters: {
             query?: never;
@@ -1368,6 +1572,172 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "text/event-stream": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_showcases_api_showcase_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowcasesOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_showcase_api_showcase__handle__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowcaseOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    copy_showcase_api_showcase__handle__copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handle: string;
+            };
+            cookie?: {
+                cfc_guest?: string | null;
+                cfc_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
                 };
             };
             /** @description Unauthorized */

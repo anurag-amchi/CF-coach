@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from cf_coach.api import auth, budget, plans, runs, users
+from cf_coach.api import auth, budget, plans, runs, showcase, users
 from cf_coach.api.common import ApiError
 from cf_coach.api.contract import ErrorBody, ErrorCode, ErrorOut
 
@@ -31,6 +31,7 @@ app.include_router(users.router)
 app.include_router(plans.router)
 app.include_router(runs.router)
 app.include_router(budget.router)
+app.include_router(showcase.router)
 
 
 def error_response(status: int, code: ErrorCode, message: str,

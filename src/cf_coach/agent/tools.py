@@ -31,6 +31,7 @@ import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
+from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import select, update
@@ -98,8 +99,11 @@ class SavedItem(BaseModel):
 
 
 class SavedConstraints(PlanConstraints):
-    """What a saved plan was checked against: the constraints plus the difficulty."""
+    """What a saved plan was checked against: the constraints plus the difficulty, and who
+    chose the problems: the AI, or code alone when the AI couldn't run (agent/code_plan.py).
+    Plans saved before #89 have no made_by: they were all made by the AI."""
     difficulty: Difficulty = "normal"
+    made_by: Literal["ai", "code"] = "ai"
 
 
 class PlanStore(ABC):
@@ -149,6 +153,7 @@ class ToolContext:
     week_new: list[str] = field(default_factory=list)
     # tries a tag needed to be "measured" for the week: measured_floor(problems tried) (#86)
     week_floor: int = MIN_ATTEMPTS
+    made_by: Literal["ai", "code"] = "ai"      # "code" = a code-only plan (#89); save_plan stores it
     # Loaded on first use, then reused for the rest of the run (#50). Nothing in a run
     # changes them: the sync happens before it, and save_plan writes only to plans.
     _problems: list[ProblemRow] | None = field(default=None, repr=False)
@@ -474,18 +479,19 @@ def levels_text(gaps: list[int]) -> str:
     return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
+def role_word(gap: int, difficulty: Difficulty = "normal") -> str:
+    """A level's role in the week: the band's bottom = warm-up, its top = stretch."""
+    lo, hi = DIFFICULTY_GAPS[difficulty]
+    return "warm-up" if gap <= lo else "stretch" if gap >= hi else "step-up"
+
+
 def level_roles(gaps: list[int], difficulty: Difficulty = "normal") -> str:
     """Each level as a role word + its gap, for the week note (#46). The words give the
     model something to say in a reason instead of the number.
 
     normal (band +0..+200): [0, 200] -> 'warm-up (gap +0) and stretch (gap +200)'
     """
-    lo, hi = DIFFICULTY_GAPS[difficulty]
-
-    def role(g: int) -> str:
-        return "warm-up" if g <= lo else "stretch" if g >= hi else "step-up"
-
-    shown = [f"{role(g)} (gap {g:+d})" for g in sorted(gaps)]
+    shown = [f"{role_word(g, difficulty)} (gap {g:+d})" for g in sorted(gaps)]
     return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
@@ -703,7 +709,8 @@ def save_plan(ctx: ToolContext, args: SavePlanInput) -> SavePlanOut:
         raise ToolError("plan not saved, it breaks these rules: " + "; ".join(errors)
                         + ". Fix them and call validate_plan again.")
     store = ctx.plan_store if ctx.plan_store is not None else DbPlanStore(ctx.session)
-    saved = SavedConstraints(**constraints.model_dump(), difficulty=ctx.difficulty)
+    saved = SavedConstraints(**constraints.model_dump(), difficulty=ctx.difficulty,
+                             made_by=ctx.made_by)
     plan_id = store.save(ctx.handle, saved, items)
     ctx.saved_plan_id = plan_id
     ctx.saved_plan = (saved, items)
