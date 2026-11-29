@@ -50,12 +50,14 @@ def status_key(handle: str) -> str:
 
 def write_status(r: redis.Redis, handle: str, state: str,
                  new_submissions: int | None = None, error: str | None = None,
-                 submissions_read: int | None = None) -> None:
+                 submissions_read: int | None = None, error_kind: str | None = None) -> None:
     """submissions_read = new submissions read so far while "running" (the waiting screen's
-    count); None otherwise."""
+    count); None otherwise. error_kind = no_user / cf_down / ours: what the page offers next
+    (a handle box, "Try again"; spec §6)."""
     ttl = LOCK_TTL_S if state in ("queued", "running") else STATUS_TTL_S
     value = {"state": state, "new_submissions": new_submissions,
-             "submissions_read": submissions_read, "error": error}
+             "submissions_read": submissions_read, "error": error,
+             "error_kind": error_kind}
     r.set(status_key(handle), json.dumps(value), ex=ttl)
 
 
@@ -91,10 +93,15 @@ def sync_steps(handle: str, on_page: Callable[[int], None] | None = None) -> int
     return summary["fetched"]
 
 
+def cf_error_kind(e: CFError) -> str:
+    """no_user = Codeforces says the handle doesn't exist; anything else is CF failing."""
+    return "no_user" if "not found" in str(e) else "cf_down"
+
+
 def cf_error_message(handle: str, e: CFError) -> str:
     """CFError text is for logs ("user.info: HTTP 400 handles: User with handle x not
     found"); the user gets one plain sentence."""
-    if "not found" in str(e):
+    if cf_error_kind(e) == "no_user":
         return f"Codeforces has no user called {handle}"
     return "Codeforces isn't answering right now; try again in a few minutes"
 
@@ -109,10 +116,12 @@ def run_sync(r: redis.Redis, handle: str) -> None:
         write_status(r, handle, "done", new_submissions=new)
     except CFError as e:
         log.warning("sync %s: %s", handle, e)
-        write_status(r, handle, "error", error=cf_error_message(handle, e))
+        write_status(r, handle, "error", error=cf_error_message(handle, e),
+                     error_kind=cf_error_kind(e))
     except Exception:
         log.exception("sync %s crashed", handle)
-        write_status(r, handle, "error", error="the sync failed on our side")
+        write_status(r, handle, "error", error="the sync failed on our side",
+                     error_kind="ours")
     finally:
         r.delete(lock_key(handle))          # free the handle even after a crash
 
@@ -132,4 +141,5 @@ def sync_status(session: Session, r: redis.Redis, handle: str) -> SyncStatusOut:
         new_submissions=saved.get("new_submissions"),
         submissions_read=saved.get("submissions_read"),
         error=saved.get("error"),
+        error_kind=saved.get("error_kind"),
     )

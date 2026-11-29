@@ -708,6 +708,8 @@ export interface components {
         SyncStatusOut: {
             /** Error */
             error?: string | null;
+            /** Error Kind */
+            error_kind?: ("no_user" | "cf_down" | "ours") | null;
             /** Handle */
             handle: string;
             /** New Submissions */

@@ -1,10 +1,9 @@
 // The profile's plan box (spec §5): what this week's plan would cover, and the button.
 // The topics are what pick_week would choose for a plain "plan my week" run (#86), so the
 // promise here is the plan the button makes. Code only, 0 AI tokens.
-import Link from "next/link";
 import { ApiError, getSuggestion, type Suggestion } from "@/lib/api";
 import { joinWords, tagName } from "@/lib/tags";
-import { GuestNote } from "./guest-note";
+import { PlanAction } from "./you-line";
 
 // The box itself; `children` is the suggestion line, or a loading line while it comes.
 export function PlanBox({ handle, children }: { handle: string; children?: React.ReactNode }) {
@@ -12,13 +11,7 @@ export function PlanBox({ handle, children }: { handle: string; children?: React
     <section className="rounded-lg border border-go bg-panel p-5">
       {children}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link
-          href={`/plan?handle=${encodeURIComponent(handle)}`}
-          className="rounded-md bg-go px-4 py-2 text-sm font-semibold text-white hover:bg-go-hover"
-        >
-          Make this week&apos;s plan
-        </Link>
-        <GuestNote />
+        <PlanAction handle={handle} />
       </div>
     </section>
   );

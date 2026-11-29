@@ -947,6 +947,22 @@
             ],
             "title": "Error"
           },
+          "error_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_user",
+                  "cf_down",
+                  "ours"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
           "handle": {
             "title": "Handle",
             "type": "string"

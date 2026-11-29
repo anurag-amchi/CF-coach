@@ -150,3 +150,30 @@ def test_a_user_disabled_elsewhere_is_refused_once_the_cache_expires(fb):
     fb.revocations.r.data.clear()                                 # 60 s later
     with pytest.raises(AuthFailed):
         fb.verify_session_cookie("good")
+
+
+def test_concurrent_first_calls_make_one_firebase_app(monkeypatch):
+    # The profile page sends /api/me and /api/budget at once; on a fresh API both ran
+    # get_firebase() in parallel threads, and the second initialize_app() raised -> 500.
+    import threading
+    import time
+    from cf_coach.api import firebase
+
+    made = []
+
+    class Slow:
+        def __init__(self):
+            time.sleep(0.05)            # initialize_app + Redis: long enough to overlap
+            made.append(self)
+
+    monkeypatch.setattr(firebase, "FirebaseAuth", Slow)
+    monkeypatch.setattr(firebase, "_firebase", None)
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(firebase.get_firebase()))
+               for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(made) == 1
+    assert all(g is made[0] for g in got)

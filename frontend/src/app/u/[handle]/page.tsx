@@ -21,7 +21,10 @@ import {
 import { ratingColor, ratingTitle } from "@/lib/rating";
 import { InsightCards } from "./insight-cards";
 import { PlanBox, SuggestedWeek } from "./plan-box";
+import { SyncGate } from "./sync-gate";
 import { TagSkillChart } from "./tag-skill-chart";
+import { ViewerProvider } from "./viewer";
+import { YouLine } from "./you-line";
 
 // Not async. With cacheComponents on, reading params or fetching uncached data must happen
 // inside <Suspense>, so Next can send the page shell first and stream the profile in.
@@ -44,54 +47,62 @@ async function ProfileContent({ handle, since }: { handle: string; since: Promis
   try {
     profile = await getProfile(handle);
   } catch (err) {
-    // 404 = never synced, 422 = not a valid handle: say so on the page.
-    // Anything else (API down, 500) is a real failure: let Next's error page show it.
-    if (err instanceof ApiError && (err.status === 404 || err.status === 422)) {
+    // 404 = never synced: the waiting screen syncs it, then the page renders again (§6).
+    // 422 = not a valid handle: say so. Anything else (API down, 500) is a real failure:
+    // let Next's error page show it.
+    if (err instanceof ApiError && err.status === 404) {
+      return <SyncGate handle={handle} first />;
+    }
+    if (err instanceof ApiError && err.status === 422) {
       return <Notice title={handle} message={err.body.message} />;
     }
     throw err;
   }
+  // ViewerProvider: one /api/me call in the browser, for the "This is you" line and the
+  // plan box button. Everything inside still renders on the server.
   return (
-    <div className="space-y-12">
-      <Header profile={profile} />
+    <ViewerProvider>
+      <div className="space-y-12">
+        <Header profile={profile} />
 
-      <section>
-        <h2 className="text-lg font-semibold">What your submissions say</h2>
-        <p className="mb-4 text-sm text-dim">worked out from your submissions · 0 AI tokens</p>
-        <InsightCards insights={profile.insights} />
-      </section>
-
-      {/* Its own boundary: the week pick reads the problemset (~0.5 s), the cards don't wait.
-          While it loads, the button already works. */}
-      <Suspense
-        fallback={
-          <PlanBox handle={profile.handle}>
-            <p className="mb-4 text-sm text-muted">Working out this week&apos;s topics…</p>
-          </PlanBox>
-        }
-      >
-        <SuggestedWeek handle={profile.handle} />
-      </Suspense>
-
-      {profile.tags.length > 0 && (
         <section>
-          <h2 className="mb-3 text-lg font-semibold">Every topic vs your rating</h2>
-          <TagSkillChart
-            tags={profile.tags}
-            base={profile.rating ?? DEFAULT_START_RATING}
-            floor={profile.measured_floor}
-          />
+          <h2 className="text-lg font-semibold">What your submissions say</h2>
+          <p className="mb-4 text-sm text-dim">worked out from your submissions · 0 AI tokens</p>
+          <InsightCards insights={profile.insights} />
         </section>
-      )}
 
-      <Suspense fallback={<p className="text-muted">Loading progress…</p>}>
-        {since.then((s) => (
-          <ProgressSection handle={profile.handle} since={s} lastSolved={profile.last_solved_on} />
-        ))}
-      </Suspense>
+        {/* Its own boundary: the week pick reads the problemset (~0.5 s), the cards don't wait.
+            While it loads, the button already works. */}
+        <Suspense
+          fallback={
+            <PlanBox handle={profile.handle}>
+              <p className="mb-4 text-sm text-muted">Working out this week&apos;s topics…</p>
+            </PlanBox>
+          }
+        >
+          <SuggestedWeek handle={profile.handle} />
+        </Suspense>
 
-      <TagTable tags={profile.tags} />
-    </div>
+        {profile.tags.length > 0 && (
+          <section>
+            <h2 className="mb-3 text-lg font-semibold">Every topic vs your rating</h2>
+            <TagSkillChart
+              tags={profile.tags}
+              base={profile.rating ?? DEFAULT_START_RATING}
+              floor={profile.measured_floor}
+            />
+          </section>
+        )}
+
+        <Suspense fallback={<p className="text-muted">Loading progress…</p>}>
+          {since.then((s) => (
+            <ProgressSection handle={profile.handle} since={s} lastSolved={profile.last_solved_on} />
+          ))}
+        </Suspense>
+
+        <TagTable tags={profile.tags} />
+      </div>
+    </ViewerProvider>
   );
 }
 
@@ -122,7 +133,10 @@ function Header({ profile }: { profile: Profile }) {
         >
           synced {timeAgo(synced)}
         </time>
+        {/* Syncs again in the background if the last one is 10+ min old (§6). */}
+        <SyncGate handle={profile.handle} />
       </p>
+      <YouLine handle={profile.handle} />
       <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
         {stats.map((s) => (
           <div key={s.label}>

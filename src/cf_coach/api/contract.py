@@ -100,6 +100,8 @@ class SyncStatusOut(Out):
     new_submissions: int | None    # from the last finished sync
     error: str | None = None
     submissions_read: int | None = None   # while running: new submissions read so far
+    # with state "error": what the page offers next (no_user: a handle box; cf_down: Try again)
+    error_kind: Literal["no_user", "cf_down", "ours"] | None = None
 
 
 class TagOut(Out):

@@ -409,8 +409,19 @@ def test_unknown_cf_handle_is_an_error_state_in_plain_words(monkeypatch):
     run_sync(r, "zzq")
     saved = json.loads(r.get(sync_job.status_key("zzq")))
     assert saved == {"state": "error", "new_submissions": None, "submissions_read": None,
-                     "error": "Codeforces has no user called zzq"}
+                     "error": "Codeforces has no user called zzq", "error_kind": "no_user"}
     assert r.get(lock_key("zzq")) is None
+
+
+def test_codeforces_down_is_its_own_error_kind(monkeypatch):
+    # The profile page shows "Try again" for this one and a handle box for no_user (spec §6).
+    r = FakeRedis()
+    monkeypatch.setattr(sync_job, "sync_steps", raises(CFError("user.status: HTTP 503")))
+    start_sync(r, "rainboy")
+    run_sync(r, "rainboy")
+    saved = json.loads(r.get(sync_job.status_key("rainboy")))
+    assert saved["error_kind"] == "cf_down"
+    assert sync_job.sync_status(NoUsers(), r, "rainboy").error_kind == "cf_down"
 
 
 def test_a_crash_in_the_job_still_frees_the_lock(monkeypatch):
@@ -420,6 +431,7 @@ def test_a_crash_in_the_job_still_frees_the_lock(monkeypatch):
     run_sync(r, "TitanCoder1258")
     saved = json.loads(r.get(sync_job.status_key("TitanCoder1258")))
     assert saved["state"] == "error" and "db down" not in saved["error"]
+    assert saved["error_kind"] == "ours"
     assert start_sync(r, "TitanCoder1258") is True
 
 

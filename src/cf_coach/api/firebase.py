@@ -21,6 +21,7 @@ kept outside the repo. The key lets this server create session cookies for the p
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -163,11 +164,18 @@ class FirebaseAuth:
 
 
 _firebase = None
+_firebase_lock = threading.Lock()
 
 
 def get_firebase() -> FirebaseAuth:
-    """Made on first use, like get_engine / get_redis: initialize_app may run only once."""
+    """Made on first use, like get_engine / get_redis: initialize_app may run only once.
+
+    Plain `def` dependencies run in a thread pool, so two first requests can arrive here at
+    the same moment (the profile sends /api/me and /api/budget together): the lock makes
+    the second wait for the first's app instead of making its own and crashing (#96)."""
     global _firebase
     if _firebase is None:
-        _firebase = FirebaseAuth()
+        with _firebase_lock:
+            if _firebase is None:           # another thread may have made it while we waited
+                _firebase = FirebaseAuth()
     return _firebase
