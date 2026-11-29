@@ -28,11 +28,12 @@ import logging
 import secrets
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import redis
 from sqlalchemy.orm import Session
 
+from cf_coach.analytics.insights import tag_name   # "dp" -> "DP", as the cards write it
 from cf_coach.api.contract import (
     RUN_EVENT, AnswerEvent, DoneEvent, ErrorBody, ErrorEvent, PlanEvent, RunIn, RunOut,
     StepEvent, sse,
@@ -118,34 +119,47 @@ def short(text: str, n: int = 120) -> str:
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
+def count(n: int, word: str) -> str:
+    """count(1, "problem") -> "1 problem", count(3, "topic") -> "3 topics"."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 def step_summary(tool: str, arguments: str, content: str) -> tuple[bool, str]:
-    """(ok, one line) for a tool result. ok=False only when the tool returned an error to
-    the model; a validate_plan that found broken rules worked, so it is ok."""
+    """(ok, one line) for a tool result: a plain sentence for the terminal panel, which
+    visitors read on the landing page and in replays (#104). ok=False only when the tool
+    returned an error to the model; a validate_plan that found broken rules worked, so it
+    is ok. Tool errors keep their own text (they are already sentences for the model)."""
     try:
         data = json.loads(content)
         args = json.loads(arguments or "{}")
     except ValueError:
-        return False, "unreadable result"
+        return False, "Couldn't read the result"
     if "error" in data:
         return False, short(str(data["error"]))
     try:
         match tool:
             case "get_tag_profile":
-                return True, f"{len(data['tags'])} tags"
+                return True, f"Read your skill in {count(len(data['tags']), 'topic')}"
             case "find_problems":
-                return True, f"{args.get('tag') or 'any tag'}: {len(data['problems'])} problems"
+                n = len(data["problems"])
+                if n == 0:
+                    return True, "Found no problems"
+                topic = f"{tag_name(args['tag'])} " if args.get("tag") else ""
+                return True, f"Found {n} {topic}problem{'' if n == 1 else 's'}"
             case "get_upsolve_backlog":
-                return True, f"{data['total']} unsolved"
+                return True, f"Read your upsolve list: {count(data['total'], 'problem')}"
             case "get_progress_since":
-                return True, f"{data['solved_total']} solved since {data['since']}"
+                since = date.fromisoformat(data["since"]).strftime("%d %b %Y").lstrip("0")
+                return True, f"{count(data['solved_total'], 'problem')} solved since {since}"
             case "validate_plan":
-                n = len(data["errors"])
-                return True, "ok" if data["ok"] else f"{n} rule{'s' if n > 1 else ''} broken"
+                if data["ok"]:
+                    return True, "Checked the rules: all met"
+                return True, f"Checked the rules: {len(data['errors'])} broken"
             case "save_plan":
-                return True, f"saved plan {data['plan_id']} ({data['items']} problems)"
-    except (KeyError, TypeError):
+                return True, f"Saved the week: {count(data['items'], 'problem')}"
+    except (KeyError, TypeError, ValueError):
         pass
-    return True, "done"
+    return True, "Done"
 
 
 class StepTracker:

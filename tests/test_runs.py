@@ -87,16 +87,21 @@ def frames(text):
 # ---------- step summaries ----------
 
 @pytest.mark.parametrize("tool, args, content, expected", [
-    ("get_tag_profile", "{}", '{"rating": 1400, "tags": [{}, {}]}', (True, "2 tags")),
+    ("get_tag_profile", "{}", '{"rating": 1400, "tags": [{}, {}]}', (True, "Read your skill in 2 topics")),
+    ("get_tag_profile", "{}", '{"tags": [{}]}', (True, "Read your skill in 1 topic")),
     ("find_problems", '{"tag": "dp"}', '{"difficulty": "normal", "problems": [1, 2, 3]}',
-     (True, "dp: 3 problems")),
-    ("find_problems", "{}", '{"problems": []}', (True, "any tag: 0 problems")),
-    ("validate_plan", "{}", '{"ok": false, "errors": ["a", "b"]}', (True, "2 rules broken")),
-    ("validate_plan", "{}", '{"ok": true, "errors": []}', (True, "ok")),
-    ("save_plan", "{}", '{"plan_id": 9, "items": 5}', (True, "saved plan 9 (5 problems)")),
+     (True, "Found 3 DP problems")),
+    ("find_problems", '{"tag": "graphs"}', '{"problems": [1]}', (True, "Found 1 graphs problem")),
+    ("find_problems", "{}", '{"problems": []}', (True, "Found no problems")),
+    ("validate_plan", "{}", '{"ok": false, "errors": ["a", "b"]}', (True, "Checked the rules: 2 broken")),
+    ("validate_plan", "{}", '{"ok": true, "errors": []}', (True, "Checked the rules: all met")),
+    ("save_plan", "{}", '{"plan_id": 9, "items": 5}', (True, "Saved the week: 5 problems")),
     ("find_problems", "{}", '{"error": "unknown tag \'dpp\'"}', (False, "unknown tag 'dpp'")),
-    ("get_upsolve_backlog", "{}", "not json", (False, "unreadable result")),
-    ("save_plan", "{}", '{"unexpected": 1}', (True, "done")),
+    ("get_upsolve_backlog", "{}", "not json", (False, "Couldn't read the result")),
+    ("save_plan", "{}", '{"unexpected": 1}', (True, "Done")),
+    ("get_upsolve_backlog", "{}", '{"total": 6, "problems": []}', (True, "Read your upsolve list: 6 problems")),
+    ("get_progress_since", "{}", '{"solved_total": 12, "since": "2026-11-01"}',
+     (True, "12 problems solved since 1 Nov 2026")),
 ])
 def test_step_summary(tool, args, content, expected):
     assert run_job.step_summary(tool, args, content) == expected
@@ -114,7 +119,7 @@ def test_step_tracker_names_each_result_by_its_call():
     tracker.see({"role": "tool", "tool_call_id": "a", "content": '{"problems": [1]}'})
     tracker.see({"role": "user", "content": "a nudge"})           # not a step
     assert [(e.step, e.tool, e.summary) for e in seen] == [
-        (1, "get_tag_profile", "0 tags"), (2, "find_problems", "dp: 1 problems")]
+        (1, "get_tag_profile", "Read your skill in 0 topics"), (2, "find_problems", "Found 1 DP problem")]
 
 
 def test_done_outcome_marks_answered_questions():
@@ -382,7 +387,7 @@ MESSAGES = [
 def test_trace_rebuilds_the_steps_the_page_saw():
     t = run_job.trace_out("r_1", "plan", WHEN, MESSAGES, "saved", 6000, 400, 4200, 2)
     assert [(s.step, s.tool, s.summary) for s in t.steps] == [
-        (1, "find_problems", "dp: 3 problems"), (2, "save_plan", "saved plan 12 (3 problems)")]
+        (1, "find_problems", "Found 3 DP problems"), (2, "save_plan", "Saved the week: 3 problems")]
     assert (t.done.outcome, t.done.steps, t.done.input_tokens) == ("saved", 2, 6000)
 
 
