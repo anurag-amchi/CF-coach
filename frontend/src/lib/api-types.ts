@@ -540,6 +540,10 @@ export interface components {
             handle: string;
             /** Insights */
             insights: components["schemas"]["InsightOut"][];
+            /** Last Solved On */
+            last_solved_on: string | null;
+            /** Measured Floor */
+            measured_floor: number;
             /** Median Solve Minutes */
             median_solve_minutes: number | null;
             /** Rating */

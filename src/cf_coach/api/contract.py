@@ -131,6 +131,8 @@ class ProfileOut(Out):
     median_solve_minutes: float | None
     tags: list[TagOut]             # weakest first, by level
     insights: list[InsightOut]     # in a fixed order; a rule with nothing to say is left out
+    measured_floor: int            # tries a topic needs to count as measured (cards, chart, #87)
+    last_solved_on: date | None    # the last accepted submission; None = never solved
 
 
 class SuggestionOut(Out):

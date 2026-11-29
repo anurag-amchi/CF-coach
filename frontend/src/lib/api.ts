@@ -18,6 +18,8 @@ export type DoneEvent = components["schemas"]["DoneEvent"];
 export type Me = components["schemas"]["MeOut"];
 export type Budget = components["schemas"]["BudgetOut"];
 export type RunTrace = components["schemas"]["RunOut"];
+export type Insight = components["schemas"]["InsightOut"];
+export type Suggestion = components["schemas"]["SuggestionOut"];
 
 // The SSE frames of a run (contract.py RunEvent). OpenAPI can't describe a stream's frames,
 // so step/done come from the generated types (the trace uses them) and the other three are
@@ -86,6 +88,12 @@ export function getProfile(handle: string): Promise<Profile> {
 export function getProgress(handle: string, since?: string): Promise<Progress> {
   const query = since ? `?since=${encodeURIComponent(since)}` : "";
   return request<Progress>("GET", `${userPath(handle)}/progress${query}`);
+}
+
+// The topics a "plan my week" run would pick, code only (0 tokens, #86). 404 = not enough
+// problems to suggest a week: the page then shows only the plan button.
+export function getSuggestion(handle: string): Promise<Suggestion> {
+  return request<Suggestion>("GET", `${userPath(handle)}/suggestion`);
 }
 
 // 202: queued (or already running: one sync per handle at a time, #59).

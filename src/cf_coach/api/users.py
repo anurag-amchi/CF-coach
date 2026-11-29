@@ -24,7 +24,7 @@ from cf_coach.analytics.attempts import SubmissionRow, build_attempts, load_rows
 from cf_coach.analytics.elo import tag_skills
 from cf_coach.analytics.insights import build_insights
 from cf_coach.analytics.selection import (
-    IGNORED_TAGS, is_special, load_problems, load_solved, round_skill,
+    IGNORED_TAGS, is_special, load_problems, load_solved, measured_floor, round_skill,
 )
 from cf_coach.analytics.signals import TagSignals, contest_solve_times, tag_signals, upsolve_backlog
 from cf_coach.analytics.tag_profile import DEFAULT_START_RATING
@@ -105,7 +105,9 @@ def profile_out(handle: str, rating: int | None, synced_at: datetime,
         backlog_total=len(backlog),
         median_solve_minutes=round(median(minutes), 1) if minutes else None,
         tags=tags,
-        insights=[InsightOut(kind=c.kind, tag=c.tag, text=c.text, facts=c.facts) for c in cards])
+        insights=[InsightOut(kind=c.kind, tag=c.tag, text=c.text, facts=c.facts) for c in cards],
+        measured_floor=measured_floor(len(attempts)),
+        last_solved_on=None if last_ac is None else last_ac.date())
 
 
 NEVER_TRIED_TTL_S = 24 * 3600     # the problemset changes once a day (worker refresh, #69)

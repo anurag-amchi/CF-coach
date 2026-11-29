@@ -487,6 +487,22 @@
             "title": "Insights",
             "type": "array"
           },
+          "last_solved_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Solved On"
+          },
+          "measured_floor": {
+            "title": "Measured Floor",
+            "type": "integer"
+          },
           "median_solve_minutes": {
             "anyOf": [
               {
@@ -534,7 +550,9 @@
           "backlog_total",
           "median_solve_minutes",
           "tags",
-          "insights"
+          "insights",
+          "measured_floor",
+          "last_solved_on"
         ],
         "title": "ProfileOut",
         "type": "object"

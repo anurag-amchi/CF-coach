@@ -86,6 +86,15 @@ def test_profile_has_insight_cards():
     assert all(i.text and i.facts for i in p.insights)
 
 
+def test_profile_sends_the_measured_floor_and_last_solve_date():
+    # The page fades chart bars and counts "topics measured" with the cards' own rule (#87),
+    # and an empty progress window links to the last solve (spec §5).
+    p = profile_out("someone", 1400, NOW, ROWS, NOW)
+    assert p.measured_floor == 5                   # 4 attempts: max(5, ceil(2% of 4))
+    assert p.last_solved_on == (NOW - timedelta(days=29)).date()   # 2000A, 29 days ago
+    assert profile_out("newbie", None, NOW, [], NOW).last_solved_on is None
+
+
 def test_profile_rusty_card_uses_the_last_accepted_submission():
     rows = [sub("OK", 2000, "A", 1500, ("dp",), days_ago=100),
             sub("WRONG_ANSWER", 2000, "B", 1500, ("dp",), days_ago=1)]   # a WA is not a solve
