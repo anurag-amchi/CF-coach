@@ -29,7 +29,8 @@ export function Terminal({
     <>
       {dots}
       <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-      {footer && <span className="shrink-0 font-mono text-dim">{footer}</span>}
+      {/* May shrink (to about half the line) so the title and ▸ always fit on a phone. */}
+      {footer && <span className="min-w-0 max-w-[55%] truncate font-mono text-dim">{footer}</span>}
     </>
   );
 

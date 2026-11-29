@@ -89,6 +89,9 @@ function Waiting({
   if (status.state === "error" && status.error_kind === "no_user") {
     return (
       <div>
+        {/* The browser learns this only after the sync, so the HTTP status was long since
+            200 (#103). React puts this tag in <head>: search engines skip the page. */}
+        <meta name="robots" content="noindex" />
         <h1 className="text-2xl font-semibold">
           No Codeforces user called <span className="font-mono">{handle}</span>
         </h1>

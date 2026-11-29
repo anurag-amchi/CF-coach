@@ -7,6 +7,7 @@
 // link is shareable and works with JavaScript off. No "use cache": the profile is computed
 // live from submissions and changes after every sync.
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Handle } from "@/components/handle";
 import {
@@ -48,13 +49,14 @@ async function ProfileContent({ handle, since }: { handle: string; since: Promis
     profile = await getProfile(handle);
   } catch (err) {
     // 404 = never synced: the waiting screen syncs it, then the page renders again (§6).
-    // 422 = not a valid handle: say so. Anything else (API down, 500) is a real failure:
-    // let Next's error page show it.
+    // 422 = not a valid handle: notFound() -> ./not-found.tsx + a noindex tag. (The status
+    // stays 200: the page shell has already been sent, #103.) Anything else (API down,
+    // 500) is a real failure: let Next's error page show it.
     if (err instanceof ApiError && err.status === 404) {
       return <SyncGate handle={handle} first />;
     }
     if (err instanceof ApiError && err.status === 422) {
-      return <Notice title={handle} message={err.body.message} />;
+      notFound();
     }
     throw err;
   }
@@ -368,14 +370,5 @@ function TagTable({ tags }: { tags: Tag[] }) {
         </table>
       </div>
     </section>
-  );
-}
-
-function Notice({ title, message }: { title: string; message: string }) {
-  return (
-    <div>
-      <h1 className="font-mono text-3xl font-semibold">{title}</h1>
-      <p className="mt-3 text-muted">{message}</p>
-    </div>
   );
 }
