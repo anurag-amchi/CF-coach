@@ -20,6 +20,8 @@ export type Budget = components["schemas"]["BudgetOut"];
 export type RunTrace = components["schemas"]["RunOut"];
 export type Insight = components["schemas"]["InsightOut"];
 export type Suggestion = components["schemas"]["SuggestionOut"];
+export type CodePlanIn = components["schemas"]["CodePlanIn"];
+export type Showcase = components["schemas"]["ShowcaseOut"];
 
 // The SSE frames of a run (contract.py RunEvent). OpenAPI can't describe a stream's frames,
 // so step/done come from the generated types (the trace uses them) and the other three are
@@ -168,4 +170,24 @@ export function applyItemAction(itemId: string, action: ItemAction): Promise<Pla
   return request<Plan>("POST", `/api/plans/current/items/${encodeURIComponent(itemId)}`, {
     action,
   });
+}
+
+// A plan made by code only, 0 tokens (#89): the fallback when the AI can't run (budget out,
+// the guest's free plan used, the model failing). Saved like any plan: an account's active
+// plan, or the guest's one slot. Does not use a guest's free AI plan.
+export function makeCodePlan(body: CodePlanIn): Promise<Plan> {
+  return request<Plan>("POST", "/api/plans/code", body);
+}
+
+// ---------- showcase plans (#90): real stored AI plans for a few public handles ----------
+
+// The stored plan for one showcase handle. 404 = not a showcase handle (or none stored yet).
+export function getShowcaseFor(handle: string): Promise<Showcase> {
+  return request<Showcase>("GET", `/api/showcase/${encodeURIComponent(handle)}`);
+}
+
+// Copies the showcase plan into this guest's own slot (0 tokens), so swap / easier / harder
+// change the copy and never the stored plan. Sets the guest cookie.
+export function copyShowcase(handle: string): Promise<Plan> {
+  return request<Plan>("POST", `/api/showcase/${encodeURIComponent(handle)}/copy`);
 }

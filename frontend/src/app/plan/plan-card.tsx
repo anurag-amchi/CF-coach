@@ -32,12 +32,14 @@ const BUTTONS: { action: ItemAction; label: string; title: string }[] = [
 export function PlanCard({
   item,
   difficulty,
+  codeOnly = false,
   busy,
   disabled,
   onAction,
 }: {
   item: PlanItem;
   difficulty: Plan["difficulty"];
+  codeOnly?: boolean; // made without the AI (#89): no "why" sentence, the facts are the text
   busy: boolean; // this card's button was pressed and the reply isn't back yet
   disabled: boolean;
   onAction: (action: ItemAction) => void;
@@ -56,8 +58,14 @@ export function PlanCard({
         <span className="text-sm text-muted">{item.tag}</span>
         {item.solved && <span className="text-sm text-accent">✓ solved</span>}
       </div>
-      <p className="mt-3 leading-7 text-ink">{item.reason}</p>
-      <p className="mt-2 font-mono text-xs leading-5 text-dim">{item.facts}</p>
+      {codeOnly ? (
+        <p className="mt-3 font-mono text-sm leading-6 text-ink">{item.facts}</p>
+      ) : (
+        <>
+          <p className="mt-3 leading-7 text-ink">{item.reason}</p>
+          <p className="mt-2 font-mono text-xs leading-5 text-dim">{item.facts}</p>
+        </>
+      )}
       <div className="mt-3 flex gap-2">
         {BUTTONS.map((b) => (
           <button

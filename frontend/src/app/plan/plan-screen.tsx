@@ -11,7 +11,9 @@
 //   2. new EventSource(events_url): the browser keeps one GET open and calls our listeners
 //      for each frame: step..., then plan or answer, then done (or error)
 //   3. on done/error we close it; otherwise EventSource would reconnect and re-read
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Replay } from "@/components/replay";
 import { Terminal, TerminalLine } from "@/components/terminal";
 import {
   ApiError,
@@ -19,8 +21,14 @@ import {
   getBudget,
   getCurrentPlan,
   getMe,
+  copyShowcase,
   getQuestions,
+  getRunTrace,
+  getShowcaseFor,
+  makeCodePlan,
   startRun,
+  type RunTrace,
+  type Showcase,
   type Budget,
   type DoneEvent,
   type ItemAction,
@@ -35,6 +43,19 @@ import { useWide } from "@/lib/use-wide";
 import { PlanCard } from "./plan-card";
 
 type RunKind = RunIn["kind"];
+
+// POST /api/runs refusals that mean "no AI today" (#73, #74, #65). The budget day is UTC,
+// so it starts again at 05:30 IST.
+const BACK = "back at 05:30 IST";
+const OUT_OF_TOKENS: Record<string, string> = {
+  budget_exhausted: `The AI coach is out of tokens for today (${BACK}).`,
+  rate_limited: `You've used your AI tokens for today (${BACK}).`,
+  guest_limit: `You've used today's free AI plan (${BACK}). Sign in for more.`,
+};
+// Run endings where the model gave up without a plan.
+const FAILED = new Set<DoneEvent["outcome"]>(["budget", "max_steps", "error"]);
+// What a run usually costs (RUN_RESERVE in budget.py): below this the API refuses a run.
+const RUN_RESERVE = 10_000;
 
 export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   const wide = useWide();
@@ -54,6 +75,11 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busyItem, setBusyItem] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState(false); // phones: the folded terminal, tapped open
+  // Why the plan on screen was made without the AI (this visit only; a reload says less).
+  const [fallback, setFallback] = useState<string | null>(null);
+  // A guest looking at a showcase handle: its stored AI plan and the recorded run (#90).
+  const [showcase, setShowcase] = useState<Showcase | null>(null);
+  const [showcaseTrace, setShowcaseTrace] = useState<RunTrace | null>(null);
   const source = useRef<EventSource | null>(null);
 
   const refreshBudget = useCallback(() => {
@@ -63,18 +89,35 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   // On load: who is this (account or guest), their current plan, today's budget, and the
   // question chips (only useful when signed in: guests can't ask, #65).
   useEffect(() => {
-    getMe()
-      .then((m) => {
+    (async () => {
+      const m = await getMe().catch(() => null); // 401 = guest
+      if (m) {
         setMe(m);
         if (!initialHandle && m.handle) setHandle(m.handle);
-        return getQuestions().then(setQuestions);
-      })
-      .catch(() => undefined); // 401 = guest
-    getCurrentPlan()
-      .then(setPlan)
-      .catch((err) => {
+        getQuestions().then(setQuestions).catch(() => undefined);
+      }
+      let current: Plan | null = null;
+      try {
+        current = await getCurrentPlan();
+      } catch (err) {
         if (!(err instanceof ApiError && err.status === 404)) setError(message(err));
-      });
+      }
+      // A guest on a showcase handle (tourist, rainboy) sees its stored AI plan + replay,
+      // unless they already have their own plan for it (spec §9). 404 = not a showcase.
+      const own = current !== null && current.handle.toLowerCase() === initialHandle.toLowerCase();
+      if (!m && initialHandle && !own) {
+        try {
+          const s = await getShowcaseFor(initialHandle);
+          setShowcase(s);
+          setPlan(s.plan);
+          getRunTrace(s.run_id).then(setShowcaseTrace).catch(() => undefined);
+          return;
+        } catch {
+          // not a showcase handle: fall through
+        }
+      }
+      setPlan(current);
+    })();
     refreshBudget();
     return () => source.current?.close(); // leaving the page closes the stream
   }, [initialHandle, refreshBudget]);
@@ -87,22 +130,54 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     setRunKind(body.kind);
     setUnfolded(false);
     setRunning(true);
+    setFallback(null);
+    setShowcase(null); // a fresh run replaces the showcase plan and its replay
     try {
       const created = await startRun(body);
-      listen(created.events_url);
+      listen(created.events_url, body);
     } catch (err) {
-      setError(message(err)); // e.g. 429 guest_limit / rate_limited, 409 run_in_progress, 503
       setRunning(false);
+      // The AI can't run today (#73, #74, #65): a plan request gets a code-only plan
+      // instead (spec §8). Anything else (409 run_in_progress, a question) is an error.
+      const code = err instanceof ApiError ? err.body.code : null;
+      if (body.kind === "plan" && code !== null && code in OUT_OF_TOKENS) {
+        await codeFallback(OUT_OF_TOKENS[code], body.handle);
+      } else {
+        setError(message(err));
+      }
     }
   }
 
-  function listen(url: string) {
+  // Code picks the week instead (0 tokens, #89). A guest has one plan slot (#64): an AI
+  // plan in it is asked about first, since the code plan replaces it.
+  async function codeFallback(reason: string, forHandle: string) {
+    if (!me && plan?.made_by === "ai" && !window.confirm(`This replaces your plan for ${plan.handle}.`)) {
+      setError(reason);
+      return;
+    }
+    try {
+      // The request text isn't read (reading it costs tokens): code uses the plain defaults.
+      setPlan(await makeCodePlan({ handle: forHandle, difficulty: "normal", hours: null, avoid_tags: [] }));
+      setFallback(reason);
+      setError(null);
+    } catch (err) {
+      setError(`${reason} ${message(err)}`);
+    }
+  }
+
+  function listen(url: string, body: RunIn) {
     const es = new EventSource(url);
     source.current = es;
-    const finish = () => {
+    let gotPlan = false;
+    const finish = (outcome?: DoneEvent["outcome"]) => {
       es.close();
       setRunning(false);
       refreshBudget();
+      // The model failed mid-run (Groq down or rate-limited, step or token limit) and no
+      // plan came: fall back to the code plan (spec §8).
+      if (body.kind === "plan" && !gotPlan && (outcome === undefined || FAILED.has(outcome))) {
+        void codeFallback("The AI coach isn't answering right now.", body.handle);
+      }
     };
     // The server names each frame ("event: step"), so we listen per name; onmessage would
     // only get unnamed frames.
@@ -111,14 +186,16 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
       setSteps((prev) => [...prev, step]);
     });
     es.addEventListener("plan", (ev) => {
+      gotPlan = true;
       setPlan((JSON.parse(ev.data) as Extract<RunEvent, { type: "plan" }>).plan);
     });
     es.addEventListener("answer", (ev) => {
       setAnswer((JSON.parse(ev.data) as Extract<RunEvent, { type: "answer" }>).text);
     });
     es.addEventListener("done", (ev) => {
-      setDone(JSON.parse(ev.data) as DoneEvent);
-      finish();
+      const d = JSON.parse(ev.data) as DoneEvent;
+      setDone(d);
+      finish(d.outcome);
     });
     // "error" is two things: our own `event: error` frame (a MessageEvent with data) and
     // EventSource's built-in connection error (a plain Event, no data). Tell them apart.
@@ -138,6 +215,12 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
     setBusyItem(itemId);
     setError(null);
     try {
+      // A showcase plan is never changed: the first press copies it into this guest's own
+      // slot (0 tokens), and every button acts on that copy (spec §9).
+      if (showcase) {
+        setPlan(await copyShowcase(showcase.handle));
+        setShowcase(null);
+      }
       setPlan(await applyItemAction(itemId, action));
     } catch (err) {
       setError(message(err)); // 404 = no problem fits; the message says why
@@ -150,12 +233,24 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   // Phones: terminal first while it runs; after, the plan first and the terminal folded.
   const terminalFirst = !wide && running;
   const folded = !wide && !running && !unfolded && (steps.length > 0 || done !== null);
+  // Is there room for an AI run today? (Before the budget loads: assume yes; the API decides.)
+  const aiRoom = budget === null || budget.used_tokens + RUN_RESERVE <= budget.cap_tokens;
+  // Adjust and the chips need the AI: off when there's no room or a run was just refused.
+  const aiOff = !aiRoom || fallback !== null;
+  const codePlan = plan?.made_by === "code";
 
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
       {/* ---------- left: the request, the week, adjust ---------- */}
       <div className="min-w-0 space-y-6">
-        <Heading plan={plan} handle={handle} me={me} />
+        <Heading plan={plan} handle={handle} me={me} showcase={showcase !== null} />
+        {plan && codePlan && (
+          <CodeOnlyNote
+            reason={fallback}
+            canRedo={me !== null && aiRoom && !running}
+            onRedo={() => run({ kind: "plan", handle: plan.handle, request: "plan my week" })}
+          />
+        )}
 
         <form
           className="flex flex-wrap items-center gap-2"
@@ -197,8 +292,9 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
             disabled={running}
             className="rounded-md bg-go px-4 py-2 text-sm font-semibold text-white hover:bg-go-hover disabled:opacity-60"
           >
-            {running && runKind === "plan" ? "Working…" : "Make a new plan"}
+            {running && runKind === "plan" ? "Working…" : showcase ? "Make a fresh plan" : "Make a new plan"}
           </button>
+          {showcase && <span className="text-xs text-dim">uses your 1 free plan today</span>}
         </form>
 
         {error && (
@@ -215,6 +311,7 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
                   key={item.id}
                   item={item}
                   difficulty={plan.difficulty}
+                  codeOnly={codePlan}
                   busy={busyItem === item.id}
                   disabled={busyItem !== null || running}
                   onAction={(a) => onAction(item.id, a)}
@@ -242,24 +339,25 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
                     placeholder="e.g. swap the hardest one for a graphs problem"
                     required
                     maxLength={500}
-                    disabled={running}
-                    className="min-w-0 flex-1 basis-56 rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink"
+                    disabled={running || aiOff}
+                    className="min-w-0 flex-1 basis-56 rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink disabled:opacity-50"
                   />
                   <button
                     type="submit"
-                    disabled={running}
-                    className="rounded-md border border-line px-4 py-2 text-sm text-ink hover:bg-panel disabled:opacity-60"
+                    disabled={running || aiOff}
+                    className="rounded-md border border-line px-4 py-2 text-sm text-ink hover:bg-panel disabled:opacity-50"
                   >
                     {running && runKind === "adjust" ? "Adjusting…" : "Adjust"}
                   </button>
                 </div>
+                {aiOff && <p className="mt-2 text-xs text-dim">Needs the AI coach: {BACK}.</p>}
               </form>
             ) : (
               !me && (
                 <p className="text-sm text-muted">
-                  <a href="/signin" className="text-accent hover:underline">
+                  <Link href="/signin" className="text-accent hover:underline">
                     Sign in
-                  </a>{" "}
+                  </Link>{" "}
                   to keep this plan, adjust it and ask the coach questions.
                 </p>
               )
@@ -270,20 +368,31 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
 
       {/* ---------- right: the coach at work, questions, budget ---------- */}
       <aside className={`min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start ${terminalFirst ? "order-first" : ""}`}>
-        <CoachTerminal
-          kind={runKind}
-          steps={steps}
-          done={done}
-          running={running}
-          folded={folded}
-          onToggle={wide ? undefined : () => setUnfolded((u) => !u)}
-          totalsInHead={!wide}
-          emptyLine={plan?.summary}
-        />
+        {showcase && showcaseTrace ? (
+          <Replay
+            trace={showcaseTrace}
+            recordedAt={showcase.recorded_at}
+            folded={!wide && !unfolded}
+            onToggle={wide ? undefined : () => setUnfolded((u) => !u)}
+          />
+        ) : (
+          <CoachTerminal
+            kind={runKind}
+            steps={steps}
+            done={done}
+            running={running}
+            folded={folded}
+            onToggle={wide ? undefined : () => setUnfolded((u) => !u)}
+            totalsInHead={!wide}
+            emptyLine={plan?.summary}
+          />
+        )}
 
         {me && questions.length > 0 && (
           <section>
-            <h2 className="mb-2 text-sm font-semibold text-ink">Ask the coach</h2>
+            <h2 className="mb-2 text-sm font-semibold text-ink">
+              Ask the coach{aiOff && <span className="font-normal text-dim"> · {BACK}</span>}
+            </h2>
             {/* one sideways-scrolling row on phones, wrapped on wide screens (§10) */}
             <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
               {questions.map((q) => (
@@ -291,7 +400,7 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
                   key={q}
                   type="button"
                   onClick={() => run({ kind: "question", handle: askHandle, request: q })}
-                  disabled={running || !askHandle}
+                  disabled={running || !askHandle || aiOff}
                   className="shrink-0 whitespace-nowrap rounded-2xl border border-line px-3 py-1 text-sm text-muted hover:text-ink disabled:opacity-50 lg:shrink lg:whitespace-normal lg:text-left"
                 >
                   {q}
@@ -314,7 +423,17 @@ export function PlanScreen({ initialHandle }: { initialHandle: string }) {
   );
 }
 
-function Heading({ plan, handle, me }: { plan: Plan | null; handle: string; me: Me | null }) {
+function Heading({
+  plan,
+  handle,
+  me,
+  showcase,
+}: {
+  plan: Plan | null;
+  handle: string;
+  me: Me | null;
+  showcase: boolean;
+}) {
   if (!plan) {
     return <h1 className="text-2xl font-semibold">Your week{handle && <>, <span className="font-mono">{handle}</span></>}</h1>;
   }
@@ -327,15 +446,69 @@ function Heading({ plan, handle, me }: { plan: Plan | null; handle: string; me: 
     : me
       ? `made ${when}`
       : `kept for 24 h without an account`;
+  if (showcase) {
+    // A stored real plan, shown honestly with its date (spec §9).
+    return (
+      <div>
+        <h1 className="text-2xl font-semibold">
+          <span className="font-mono">{plan.handle}</span>&apos;s week
+          <span className="text-muted"> · made by the AI coach on {when}</span>
+        </h1>
+        <p className="mt-1 text-sm text-muted">
+          {plan.items.length} problems · {low === high ? low : `${low} → ${high}`} · {plan.difficulty}{" "}
+          difficulty · the buttons work on your own copy
+        </p>
+      </div>
+    );
+  }
   return (
     <div>
       <h1 className="text-2xl font-semibold">
         Your week, <span className="font-mono">{plan.handle}</span>
+        {plan.made_by === "code" && <span className="text-muted"> · made without the AI</span>}
       </h1>
       <p className="mt-1 text-sm text-muted">
         {plan.items.length} problems · {low === high ? low : `${low} → ${high}`} ·{" "}
         {plan.difficulty} difficulty · {kept}
       </p>
+    </div>
+  );
+}
+
+// Under the title of a plan made without the AI (spec §8). `reason` is known only on the
+// visit the fallback happened; a reload still shows the rest.
+function CodeOnlyNote({
+  reason,
+  canRedo,
+  onRedo,
+}: {
+  reason: string | null;
+  canRedo: boolean;
+  onRedo: () => void;
+}) {
+  return (
+    <div className="rounded-lg border border-line p-4 text-sm">
+      <p className="text-ink">
+        <span className="mr-2 rounded border border-line px-1.5 py-0.5 font-mono text-xs text-muted">
+          code-only
+        </span>
+        {reason ?? "Made without the AI."}
+      </p>
+      <p className="mt-2 text-muted">
+        Code picked these from your weakest topics, same rules as the AI plan.{" "}
+        <Link href="/plan?handle=tourist" className="text-accent hover:underline">
+          See what the AI coach adds →
+        </Link>
+      </p>
+      {canRedo && (
+        <button
+          type="button"
+          onClick={onRedo}
+          className="mt-3 rounded-md bg-go px-4 py-2 text-sm font-semibold text-white hover:bg-go-hover"
+        >
+          Redo with the AI
+        </button>
+      )}
     </div>
   );
 }
