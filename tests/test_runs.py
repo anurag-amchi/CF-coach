@@ -481,3 +481,41 @@ def test_a_showcase_trace_is_readable_by_anyone(api, monkeypatch):
     assert client.get("/api/runs/r_1").status_code == 200
     monkeypatch.setattr(runs, "load_trace_row", lambda session, run_id: trace_row("u1"))
     assert client.get("/api/runs/r_1").status_code == 404            # others' stay private
+
+
+def test_the_run_is_logged_before_done_is_sent(monkeypatch):
+    """The page re-reads GET /api/budget when "done" arrives, and the budget is the sum of
+    today's agent_runs rows. So run_steps must commit the run's row first, then emit "done";
+    the other way round, the budget line would show one run behind (#91: reported in #82,
+    not reproducible on this code; this pins the order so it stays that way)."""
+    from types import SimpleNamespace
+
+    from cf_coach.agent import llm, loop, request
+    from cf_coach.agent.loop import RunResult
+    from cf_coach.db import session as db_session
+
+    order = []
+
+    class NoSession:
+        def __init__(self, engine):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(run_job, "Session", NoSession)
+    monkeypatch.setattr(db_session, "get_engine", lambda: None)
+    monkeypatch.setattr(llm, "GroqLLM", lambda: None)
+    monkeypatch.setattr(request, "read_request", lambda *a: (
+        request.EMPTY, SimpleNamespace(input_tokens=1000, output_tokens=50)))
+    monkeypatch.setattr(loop, "run_agent", lambda *a, **kw: RunResult(
+        outcome="no_plan", final_text="geometry", messages=[], steps=1,
+        input_tokens=2000, output_tokens=100))
+    monkeypatch.setattr(loop, "save_run", lambda session, handle, result, **web: order.append(
+        ("save", result.input_tokens + result.output_tokens)))
+    body = RunIn(kind="question", handle="TitanCoder1258", request="which tag is weakest?")
+    run_job.run_steps(None, "TitanCoder1258", body, lambda e: order.append((e.type, None)))
+    assert order == [("save", 3150), ("answer", None), ("done", None)]   # parse tokens counted
