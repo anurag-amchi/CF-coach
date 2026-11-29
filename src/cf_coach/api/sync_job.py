@@ -18,7 +18,8 @@ Design reasons: docs/decisions.md #59, #68.
 
 import json
 import logging
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 
 import redis
 from sqlalchemy import func, select
@@ -34,6 +35,7 @@ from cf_coach.sync.sync import sync_problemset, sync_user
 
 log = logging.getLogger("cf_coach.api")
 
+FRESH_FOR = timedelta(minutes=10)   # synced this recently -> POST .../sync starts nothing (#84)
 LOCK_TTL_S = 15 * 60          # a first sync of a 100k-submission handle is ~200 pages x 2 s
 STATUS_TTL_S = 24 * 3600
 
@@ -47,10 +49,24 @@ def status_key(handle: str) -> str:
 
 
 def write_status(r: redis.Redis, handle: str, state: str,
-                 new_submissions: int | None = None, error: str | None = None) -> None:
+                 new_submissions: int | None = None, error: str | None = None,
+                 submissions_read: int | None = None) -> None:
+    """submissions_read = new submissions read so far while "running" (the waiting screen's
+    count); None otherwise."""
     ttl = LOCK_TTL_S if state in ("queued", "running") else STATUS_TTL_S
-    value = {"state": state, "new_submissions": new_submissions, "error": error}
+    value = {"state": state, "new_submissions": new_submissions,
+             "submissions_read": submissions_read, "error": error}
     r.set(status_key(handle), json.dumps(value), ex=ttl)
+
+
+def is_fresh(session: Session, r: redis.Redis, handle: str, now: datetime) -> bool:
+    """Synced less than FRESH_FOR ago and no sync running: a new one would fetch nothing
+    worth the wait, so POST .../sync answers "done" at once. A running sync wins: two tabs
+    must both see "running", not one of them "done" (tested)."""
+    user = find_user(session, handle)
+    if user is None or user.synced_at is None or r.get(lock_key(handle)) is not None:
+        return False
+    return now - user.synced_at < FRESH_FOR
 
 
 def start_sync(r: redis.Redis, handle: str) -> bool:
@@ -62,7 +78,7 @@ def start_sync(r: redis.Redis, handle: str) -> bool:
     return True
 
 
-def sync_steps(handle: str) -> int:
+def sync_steps(handle: str, on_page: Callable[[int], None] | None = None) -> int:
     """The real work, the same steps as the CLI: problemset (only on an empty database),
     the user's new submissions, then their tag_skills rows. Returns the new submissions.
     Tests replace this function, so they need neither Codeforces nor Postgres."""
@@ -70,7 +86,7 @@ def sync_steps(handle: str) -> int:
         have_problems = session.scalar(select(func.count()).select_from(Problem)) > 0
     if not have_problems:
         sync_problemset()
-    summary = sync_user(handle)
+    summary = sync_user(handle, on_page)
     refresh_tag_skills(summary["handle"], datetime.now(timezone.utc))   # CF's spelling
     return summary["fetched"]
 
@@ -88,7 +104,8 @@ def run_sync(r: redis.Redis, handle: str) -> None:
     session), so every step opens its own session."""
     write_status(r, handle, "running")
     try:
-        new = sync_steps(handle)
+        new = sync_steps(handle, on_page=lambda n: write_status(
+            r, handle, "running", submissions_read=n))
         write_status(r, handle, "done", new_submissions=new)
     except CFError as e:
         log.warning("sync %s: %s", handle, e)
@@ -113,5 +130,6 @@ def sync_status(session: Session, r: redis.Redis, handle: str) -> SyncStatusOut:
         state=saved.get("state") or ("done" if synced_at else "never"),
         synced_at=synced_at,
         new_submissions=saved.get("new_submissions"),
+        submissions_read=saved.get("submissions_read"),
         error=saved.get("error"),
     )

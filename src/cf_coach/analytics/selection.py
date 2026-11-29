@@ -18,6 +18,7 @@ Run on real data:  uv run python -m cf_coach.analytics.selection TitanCoder1258
 Design reasons: docs/decisions.md #21, #36.
 """
 
+import math
 import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -55,6 +56,15 @@ DIFFICULTY_GAPS: dict[str, tuple[int, int]] = {
 
 MIN_PROBLEM_RATING = 800      # CF's easiest problems; nothing is rated lower
 MIN_ATTEMPTS = 5     # a tag with fewer attempts is not "measured": its skill is mostly the start value
+MEASURED_SHARE = 0.02   # ...and for a heavy solver, fewer than 2% of the problems they tried
+
+
+def measured_floor(attempted: int) -> int:
+    """Tries a tag needs to count as "measured": 5, or 2% of the problems tried if more.
+    288 tried -> 6; 5,427 (rainboy) -> 109. A heavy solver's rare tags barely move from the
+    start value in a few tries, so with a flat 5 they always looked weakest (#85, #86).
+    Used by the profile's cards and the plan's week, so both name the same topics."""
+    return max(MIN_ATTEMPTS, math.ceil(MEASURED_SHARE * attempted))
 
 
 def round_skill(skill: float) -> int:
@@ -92,6 +102,7 @@ class Profile:
     skills: dict[str, float]
     signals: dict[str, TagSignals] = field(default_factory=dict)
     newest_contest_id: int = 0
+    attempted: int = 0             # problems tried (build_attempts): sets measured_floor
 
 
 @dataclass(frozen=True)
@@ -239,9 +250,10 @@ def load_solved(session: Session, handle: str) -> set[tuple[int, str]]:
 def build_profile(session: Session, handle: str, now: datetime) -> Profile:
     rating = start_rating(session, handle)   # handles unrated users (None -> 1400)
     rows = load_rows(session, handle)
-    skills = {t: e.skill for t, e in tag_skills(build_attempts(rows, now), rating).items()}
+    attempts = build_attempts(rows, now)
+    skills = {t: e.skill for t, e in tag_skills(attempts, rating).items()}
     newest = session.scalar(select(Problem.contest_id).order_by(Problem.contest_id.desc()).limit(1))
-    return Profile(rating, skills, tag_signals(rows, now), newest)
+    return Profile(rating, skills, tag_signals(rows, now), newest, len(attempts))
 
 
 def running_contest_ids() -> set[int]:

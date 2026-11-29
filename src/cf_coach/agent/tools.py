@@ -147,6 +147,8 @@ class ToolContext:
     week_skipped: list[str] = field(default_factory=list)
     # the week's tags the user has never tried, when too few measured tags fill it (#56)
     week_new: list[str] = field(default_factory=list)
+    # tries a tag needed to be "measured" for the week: measured_floor(problems tried) (#86)
+    week_floor: int = MIN_ATTEMPTS
     # Loaded on first use, then reused for the rest of the run (#50). Nothing in a run
     # changes them: the sync happens before it, and save_plan writes only to plans.
     _problems: list[ProblemRow] | None = field(default=None, repr=False)

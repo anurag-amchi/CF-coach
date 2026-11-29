@@ -18,17 +18,15 @@ both, so the numbers are always right. The page shows the facts small and in mon
 Thresholds start here and get tuned on real handles (design doc §5, decisions.md #84).
 """
 
-import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from cf_coach.analytics.selection import IGNORED_TAGS, MIN_ATTEMPTS
+from cf_coach.analytics.selection import IGNORED_TAGS, measured_floor
 from cf_coach.analytics.signals import BacklogItem
 from cf_coach.analytics.tag_profile import DEFAULT_START_RATING
 
-MEASURED_SHARE = 0.02                # a topic card needs 2% of the user's tried problems (min 5)
 GIVES_UP_RATE = 0.20                 # a measured topic given up this often gets a card
 RUSTY_AFTER = timedelta(days=60)     # no accepted solution for this long = rusty
 MAX_NEW_TAGS = 3                     # never-tried topics named on the card
@@ -70,7 +68,7 @@ def build_insights(tags: list[TagLike], rating: int | None, backlog: list[Backlo
     """The profile's cards, in ORDER. `tags` = every tag with its skill; `rating` = the CF
     rating (None = unrated: skills are measured from the 1400 start value); `never_tried` =
     tag -> unsolved problems at the user's level; `attempted` = problems the user tried."""
-    floor = card_floor(attempted)
+    floor = measured_floor(attempted)   # the same rule the plan's week uses (#86)
     measured = [t for t in tags if t.attempts >= floor and t.tag not in IGNORED_TAGS]
     cards = [
         *topic_cards(measured, rating, floor),
@@ -80,12 +78,6 @@ def build_insights(tags: list[TagLike], rating: int | None, backlog: list[Backlo
     ]
     found = [c for c in cards if c is not None]
     return sorted(found, key=lambda c: ORDER.index(c.kind))
-
-
-def card_floor(attempted: int) -> int:
-    """Tries a topic needs for a topic card: 5, or 2% of the tried problems if that's more.
-    288 tried -> 6; 5,427 (rainboy) -> 109."""
-    return max(MIN_ATTEMPTS, math.ceil(MEASURED_SHARE * attempted))
 
 
 def topic_cards(measured: list[TagLike], rating: int | None, floor: int) -> list[Insight]:

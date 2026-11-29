@@ -43,7 +43,7 @@ from cf_coach.agent.tools import (
     MIN_ATTEMPTS, MINUTES_PER_PROBLEM, TOOL_FUNCTIONS, ToolContext, ToolError, level_roles,
     plan_size, plan_summary, untried_tags, wanted_count, week_ladder, week_quota,
 )
-from cf_coach.analytics.selection import DIFFICULTY_GAPS
+from cf_coach.analytics.selection import DIFFICULTY_GAPS, measured_floor
 from cf_coach.db.models import AgentRun
 
 MAX_STEPS = 10     # LLM calls per run. A normal run needs about 5-8.
@@ -114,7 +114,8 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
                  count: int | None = None, focus_tags: list[str] = (),
                  intent: str = "plan", week_tags: dict[str, int] | None = None,
                  week_gaps: dict[str, list[int]] | None = None,
-                 week_new: list[str] = (), current: list = ()) -> str:
+                 week_new: list[str] = (), current: list = (),
+                 week_floor: int = MIN_ATTEMPTS) -> str:
     """The request, plus the user's fixed constraints, so the model plans inside them.
     `current` = the saved plan an adjust run changes (#72)."""
     notes = []
@@ -130,7 +131,7 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
     if focus_tags:
         notes.append(f"focus tags: {', '.join(focus_tags)}")
     if week_tags and week_gaps:
-        weakest = f"your weakest with {MIN_ATTEMPTS}+ attempts"
+        weakest = f"your weakest with {week_floor}+ attempts"
         if not week_new:
             source = weakest
         elif set(week_tags) <= set(week_new):         # every tag is new
@@ -143,7 +144,7 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
                                  f"{level_roles(week_gaps[t], difficulty)}"
                                  for t in week_tags))
     elif week_tags:
-        notes.append(f"this week's tags (your weakest with {MIN_ATTEMPTS}+ attempts; their "
+        notes.append(f"this week's tags (your weakest with {week_floor}+ attempts; their "
                      "problems are loaded): "
                      + ", ".join(f"{t} x{n}" for t, n in week_tags.items()))
     if difficulty != "normal":
@@ -202,7 +203,10 @@ def pick_week(ctx: ToolContext, profile_json: str,
     if size < 1:
         return [], []
     avoid = ctx.user_constraints.avoid_tags
-    measured = [t.tag for t in tags if t.attempts >= MIN_ATTEMPTS and t.tag not in avoid]
+    # "measured" = 5 tries, or 2% of the problems tried for a heavy solver: the same rule as
+    # the profile's cards, so the weakest card and the week name the same topics (#86)
+    ctx.week_floor = measured_floor(ctx.profile().attempted)
+    measured = [t.tag for t in tags if t.attempts >= ctx.week_floor and t.tag not in avoid]
     need = 1 if size == 1 else size - 1           # tags a normal week uses (week_quota)
     lo, hi = DIFFICULTY_GAPS[ctx.difficulty]
     levels = set(range(lo, hi + 1, 100))
@@ -302,7 +306,8 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
                 if ctx.tag_quota:
                     messages[1]["content"] = user_message(
                         request, ctx.user_constraints, ctx.difficulty, ctx.count,
-                        ctx.focus_tags, ctx.intent, ctx.tag_quota, ctx.tag_gaps, ctx.week_new)
+                        ctx.focus_tags, ctx.intent, ctx.tag_quota, ctx.tag_gaps, ctx.week_new,
+                        week_floor=ctx.week_floor)
             add(assistant_message(None, [call]))
             add({"role": "tool", "tool_call_id": call.id, "content": profile_json})
             if searches:

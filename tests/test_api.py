@@ -15,9 +15,13 @@ from cf_coach.analytics.selection import round_skill
 from cf_coach.api import sync_job
 from cf_coach.api.app import app
 from cf_coach.api.common import get_redis, get_session
-from cf_coach.api.contract import ENDPOINTS
+from cf_coach.api import users
+from cf_coach.api.contract import ENDPOINTS, SuggestionOut
 from cf_coach.api.sync_job import lock_key, run_sync, start_sync
-from cf_coach.api.users import cached_json, never_tried_key, profile_out, progress_out
+from cf_coach.api.users import (
+    cached_json, never_tried_key, profile_out, progress_out, suggestion_out,
+)
+from cf_coach.db.models import User
 from cf_coach.sync.cf_client import CFError
 
 NOW = datetime(2026, 11, 3, tzinfo=timezone.utc)
@@ -119,6 +123,12 @@ class NoUsers:
         return None
 
 
+class OneUser:
+    """Stands in for the DB session: TitanCoder1258 is synced (find_user finds the row)."""
+    def scalar(self, stmt):
+        return User(handle="TitanCoder1258", rating=1400, synced_at=NOW)
+
+
 class BrokenDb:
     def scalar(self, stmt):
         raise RuntimeError("connection refused")
@@ -196,6 +206,62 @@ def test_a_crash_is_500_internal_without_details(client):
     assert "connection refused" not in r.text      # internals stay in the server log
 
 
+# ---------- suggested week (pick_week, 0 tokens) ----------
+
+def found(tag, *rating_gap):
+    """One find_problems result as pick_week returns it (a JSON string)."""
+    problems = [{"id": f"{r}{g}", "name": "x", "rating": r, "tags": [tag], "matched_tag": tag,
+                 "tag_skill": 1400, "gap": g, "score": 1.0} for r, g in rating_gap]
+    return json.dumps({"difficulty": "normal", "problems": problems})
+
+
+def test_suggestion_is_the_weeks_tags_easiest_first_with_the_band():
+    quota = {"geometry": 2, "combinatorics": 2, "trees": 1}
+    gaps = {"geometry": [0, 200], "combinatorics": [100, 200], "trees": [0]}
+    results = [found("geometry", (1400, 0), (1500, 100), (1600, 200)),
+               found("combinatorics", (1400, 0), (1500, 100), (1600, 200)),
+               found("trees", (1400, 0), (1700, 200))]
+    s = suggestion_out(quota, gaps, [], results)
+    assert s.tags == ["geometry", "trees", "combinatorics"]   # by each tag's lowest level
+    # only the levels the week uses count: trees' 1700 (gap +200) isn't in its gaps
+    assert (s.low, s.high) == (1400, 1600)
+    assert s.new_tags == []
+
+
+def test_suggestion_marks_never_tried_tags():
+    s = suggestion_out({"sortings": 1, "strings": 1}, {"sortings": [0], "strings": [100]},
+                       ["sortings", "strings"],
+                       [found("sortings", (800, 0)), found("strings", (900, 100))])
+    assert s.new_tags == ["sortings", "strings"] and (s.low, s.high) == (800, 900)
+
+
+def test_no_week_rules_means_no_suggestion():
+    assert suggestion_out({}, {}, [], []) is None      # pick_week couldn't fill the week
+
+
+def test_suggestion_route_ok(client, monkeypatch):
+    app.dependency_overrides[get_session] = lambda: OneUser()
+    monkeypatch.setattr(users, "week_suggestion", lambda s, r, h, now: SuggestionOut(
+        tags=["geometry", "trees"], new_tags=[], low=1400, high=1600))
+    r = client.get("/api/users/titancoder1258/suggestion")
+    assert r.status_code == 200
+    assert r.json() == {"tags": ["geometry", "trees"], "new_tags": [], "low": 1400, "high": 1600}
+
+
+def test_suggestion_route_none_is_404(client, monkeypatch):
+    app.dependency_overrides[get_session] = lambda: OneUser()
+    monkeypatch.setattr(users, "week_suggestion", lambda s, r, h, now: None)
+    r = client.get("/api/users/TitanCoder1258/suggestion")
+    assert r.status_code == 404
+    assert r.json()["error"] == {"code": "not_found", "retry_after_s": None,
+                                 "message": "not enough problems to suggest a week"}
+
+
+def test_suggestion_route_unknown_handle_404(client):
+    app.dependency_overrides[get_session] = lambda: NoUsers()
+    assert client.get("/api/users/nobody_here/suggestion").status_code == 404
+
+
 # ---------- progress ----------
 
 def test_progress_counts_only_first_solves_since_the_date():
@@ -236,7 +302,7 @@ def test_only_one_sync_per_handle_at_a_time():
 def test_post_sync_runs_the_job_once_and_reports_done(client, monkeypatch):
     r = FakeRedis()
     ran = []
-    monkeypatch.setattr(sync_job, "sync_steps", lambda h: ran.append(h) or 12)
+    monkeypatch.setattr(sync_job, "sync_steps", lambda h, on_page=None: ran.append(h) or 12)
     app.dependency_overrides[get_session] = lambda: NoUsers()
     app.dependency_overrides[get_redis] = lambda: r
 
@@ -252,6 +318,68 @@ def test_post_sync_runs_the_job_once_and_reports_done(client, monkeypatch):
     assert r.get(lock_key("TitanCoder1258")) is None    # lock freed: a new sync may start
 
 
+class SyncedAgo:
+    """A DB session where TitanCoder1258's last sync finished `minutes` ago (real clock:
+    post_sync compares with now)."""
+    def __init__(self, minutes):
+        self.synced_at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+
+    def scalar(self, stmt):
+        return User(handle="TitanCoder1258", rating=1400, synced_at=self.synced_at)
+
+
+def test_post_sync_skips_when_synced_minutes_ago(client):
+    r = FakeRedis()
+    app.dependency_overrides[get_session] = lambda: SyncedAgo(3)
+    app.dependency_overrides[get_redis] = lambda: r
+    resp = client.post("/api/users/TitanCoder1258/sync")
+    assert resp.status_code == 202 and resp.json()["state"] == "done"
+    assert worker.run_one(r, wait_s=0) is None             # nothing was queued
+    assert r.get(lock_key("TitanCoder1258")) is None
+
+
+def test_post_sync_runs_when_older_than_10_minutes(client):
+    r = FakeRedis()
+    app.dependency_overrides[get_session] = lambda: SyncedAgo(11)
+    app.dependency_overrides[get_redis] = lambda: r
+    assert client.post("/api/users/TitanCoder1258/sync").json()["state"] == "queued"
+
+
+def test_a_fresh_handle_with_a_sync_running_is_not_reported_done(client):
+    """Two tabs: the first started a sync; the second must see it running, not "done"
+    just because the previous sync finished 3 minutes ago (plan Review Focus 3)."""
+    r = FakeRedis()
+    app.dependency_overrides[get_session] = lambda: SyncedAgo(3)
+    app.dependency_overrides[get_redis] = lambda: r
+    start_sync(r, "TitanCoder1258")
+    sync_job.write_status(r, "TitanCoder1258", "running", submissions_read=500)
+    resp = client.post("/api/users/titancoder1258/sync").json()
+    assert (resp["state"], resp["submissions_read"]) == ("running", 500)
+    assert worker.run_one(r, wait_s=0) is None             # still no second job
+
+
+def test_sync_status_reports_submissions_read(client):
+    r = FakeRedis()
+    app.dependency_overrides[get_session] = lambda: NoUsers()
+    app.dependency_overrides[get_redis] = lambda: r
+    sync_job.write_status(r, "rainboy", "running", submissions_read=1500)
+    assert client.get("/api/users/rainboy/sync").json()["submissions_read"] == 1500
+
+
+def test_run_sync_writes_the_count_as_pages_arrive(monkeypatch):
+    r, seen = FakeRedis(), []
+    def steps(handle, on_page=None):
+        for n in (500, 1000):
+            on_page(n)
+            seen.append(json.loads(r.get(sync_job.status_key(handle)))["submissions_read"])
+        return 1000
+    monkeypatch.setattr(sync_job, "sync_steps", steps)
+    start_sync(r, "rainboy")
+    run_sync(r, "rainboy")
+    assert seen == [500, 1000]
+    assert json.loads(r.get(sync_job.status_key("rainboy")))["state"] == "done"
+
+
 def test_a_never_synced_handle_reports_never(client):
     app.dependency_overrides[get_session] = lambda: NoUsers()
     app.dependency_overrides[get_redis] = lambda: FakeRedis()
@@ -259,7 +387,7 @@ def test_a_never_synced_handle_reports_never(client):
 
 
 def raises(e):
-    def steps(handle):
+    def steps(handle, on_page=None):
         raise e
     return steps
 
@@ -271,7 +399,7 @@ def test_unknown_cf_handle_is_an_error_state_in_plain_words(monkeypatch):
     start_sync(r, "zzq")
     run_sync(r, "zzq")
     saved = json.loads(r.get(sync_job.status_key("zzq")))
-    assert saved == {"state": "error", "new_submissions": None,
+    assert saved == {"state": "error", "new_submissions": None, "submissions_read": None,
                      "error": "Codeforces has no user called zzq"}
     assert r.get(lock_key("zzq")) is None
 

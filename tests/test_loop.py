@@ -13,7 +13,7 @@ from cf_coach.agent.schemas import (
 from cf_coach.agent.tools import (
     SavedConstraints, SavedItem, ToolContext, ToolError, plan_summary,
 )
-from cf_coach.analytics.selection import ProblemRow, Profile
+from cf_coach.analytics.selection import ProblemRow, Profile, measured_floor
 
 NOW = datetime(2026, 10, 25, 12, tzinfo=timezone.utc)
 
@@ -166,6 +166,23 @@ def test_a_week_with_no_tags_gets_its_tags_and_searches_from_code():
         (f"{SEARCH_CALL_ID}-3", {"tag": "trees", "count": 6})]
     assert [m["role"] for m in result.messages[5:8]] == ["tool"] * 3
     assert result.steps == 1 and llm.seen[0][-1] == result.messages[7]   # no LLM step spent
+
+
+def test_a_heavy_solvers_week_counts_a_tag_after_2_percent_of_their_tries():
+    """1,000 problems tried -> a tag needs 20 tries, as on the profile's cards (#85, #86):
+    geometry (7) and trees (5) barely moved from the start value, so they don't count."""
+    llm = ScriptedLLM([scripted_reply("ok")])
+    ctx = week_ctx(count=3)
+    ctx._profile = Profile(1400, {}, attempted=1000)
+    tools = {**FAKE_TOOLS, "get_tag_profile": week_profile, "find_problems": search_returning(3)}
+    result = run_agent(llm, ctx, "plan my week", tools=tools)
+    assert ctx.tag_quota == {"strings": 2, "dp": 1}
+    assert ctx.week_floor == 20
+    assert "your weakest with 20+ attempts" in result.messages[1]["content"]
+
+
+def test_measured_floor_is_5_or_2_percent_of_tried_problems():
+    assert [measured_floor(n) for n in (0, 288, 300, 5427)] == [5, 6, 6, 109]
 
 
 def test_a_tag_that_cant_fill_the_band_is_skipped_for_the_next_weakest():

@@ -238,6 +238,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{handle}/suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Suggestion */
+        get: operations["get_suggestion_api_users__handle__suggestion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{handle}/sync": {
         parameters: {
             query?: never;
@@ -536,6 +553,21 @@ export interface components {
              */
             type: "step";
         };
+        /**
+         * SuggestionOut
+         * @description The profile's "Suggested this week": what the plan's week would pick (pick_week, the
+         *     same code a plan run uses), so the promise matches the plan. 0 AI tokens.
+         */
+        SuggestionOut: {
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** New Tags */
+            new_tags: string[];
+            /** Tags */
+            tags: string[];
+        };
         /** SyncStatusOut */
         SyncStatusOut: {
             /** Error */
@@ -549,6 +581,8 @@ export interface components {
              * @enum {string}
              */
             state: "never" | "queued" | "running" | "done" | "error";
+            /** Submissions Read */
+            submissions_read?: number | null;
             /** Synced At */
             synced_at: string | null;
         };
@@ -1452,6 +1486,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProgressOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_suggestion_api_users__handle__suggestion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"];
                 };
             };
             /** @description Not Found */

@@ -99,6 +99,7 @@ class SyncStatusOut(Out):
     synced_at: datetime | None
     new_submissions: int | None    # from the last finished sync
     error: str | None = None
+    submissions_read: int | None = None   # while running: new submissions read so far
 
 
 class TagOut(Out):
@@ -130,6 +131,15 @@ class ProfileOut(Out):
     median_solve_minutes: float | None
     tags: list[TagOut]             # weakest first, by level
     insights: list[InsightOut]     # in a fixed order; a rule with nothing to say is left out
+
+
+class SuggestionOut(Out):
+    """The profile's "Suggested this week": what the plan's week would pick (pick_week, the
+    same code a plan run uses), so the promise matches the plan. 0 AI tokens."""
+    tags: list[str]                # the week's topics, easiest level first
+    new_tags: list[str]            # the ones the user has never tried (starter week, #56)
+    low: int                       # the problem ratings the week spans
+    high: int
 
 
 class SolvedOut(Out):
@@ -321,6 +331,8 @@ ENDPOINTS = [
     Endpoint("GET", "/api/users/{handle}/profile", "public", None, ProfileOut, 200, "3"),
     Endpoint("GET", "/api/users/{handle}/progress", "public", None, ProgressOut, 200, "3",
              "?since=YYYY-MM-DD"),
+    Endpoint("GET", "/api/users/{handle}/suggestion", "public", None, SuggestionOut, 200,
+             "design-2", "the week pick_week would pick; 404 if it can't fill one"),
     # plans
     Endpoint("GET", "/api/plans/current", "guest_ok", None, PlanOut, 200, "5",
              "account: its active plan; guest: the plan in Redis"),

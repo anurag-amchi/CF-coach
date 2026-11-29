@@ -30,10 +30,11 @@ from cf_coach.analytics.signals import TagSignals, contest_solve_times, tag_sign
 from cf_coach.analytics.tag_profile import DEFAULT_START_RATING
 from cf_coach.api.common import ERRORS, ApiError, DbSession, Handle, RedisConn, synced_user
 from cf_coach.api.contract import (
-    InsightOut, ProfileOut, ProgressOut, SolvedOut, SyncStatusOut, TagChangeOut, TagOut,
+    InsightOut, ProfileOut, ProgressOut, SolvedOut, SuggestionOut, SyncStatusOut, TagChangeOut,
+    TagOut,
 )
 from cf_coach import worker
-from cf_coach.api.sync_job import start_sync, sync_status
+from cf_coach.api.sync_job import is_fresh, start_sync, sync_status
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -46,8 +47,9 @@ MAX_SOLVED_SHOWN = 50          # solved_total still counts them all
 @router.post("/{handle}/sync", status_code=202, responses=ERRORS)
 def post_sync(handle: Handle, session: DbSession, r: RedisConn) -> SyncStatusOut:
     # 202 Accepted: "started, not finished". The browser then polls GET .../sync.
-    # Calling it again while a sync runs starts nothing and just returns the status.
-    if start_sync(r, handle):
+    # Calling it again while a sync runs starts nothing and just returns the status, and
+    # so does a handle synced in the last 10 minutes (is_fresh, #84).
+    if not is_fresh(session, r, handle, datetime.now(timezone.utc)) and start_sync(r, handle):
         worker.enqueue(r, "sync", handle=handle)    # the worker process runs it (#68)
     return sync_status(session, r, handle)
 
@@ -150,6 +152,54 @@ def get_profile(handle: Handle, session: DbSession, r: RedisConn) -> ProfileOut:
 
     counts = cached_json(r, never_tried_key(user.handle, user.synced_at), never_tried)
     return profile_out(user.handle, user.rating, user.synced_at, rows, now, counts)
+
+
+# ---------- suggested week ----------
+
+def suggestion_out(quota: dict[str, int], gaps: dict[str, list[int]], new: list[str],
+                   results: list[str]) -> SuggestionOut | None:
+    """What pick_week chose, as the profile's suggestion. Pure (unit-tested).
+
+    quota / gaps / new = ctx.tag_quota / tag_gaps / week_new after pick_week; `results` =
+    its find_problems replies (JSON). Tags come easiest level first; the band is the
+    ratings of the problems at the levels the week actually uses. None = no week rules
+    (pick_week couldn't fill a week, so a plan run would let the model plan freely).
+    """
+    if not quota:
+        return None
+    ratings = [p["rating"] for content in results for p in json.loads(content)["problems"]
+               if p["gap"] in gaps.get(p["matched_tag"], ())]
+    if not ratings:
+        return None
+    tags = sorted(quota, key=lambda t: min(gaps.get(t, [0])))   # stable: ties keep pick order
+    return SuggestionOut(tags=tags, new_tags=[t for t in tags if t in new],
+                         low=min(ratings), high=max(ratings))
+
+
+def week_suggestion(session, r, handle: str, now: datetime) -> SuggestionOut | None:
+    """Run the week pick a plain "plan my week" run would make: the profile call, then
+    pick_week with the same defaults (5 problems, normal). Code only, 0 LLM calls.
+    Running contests come from the 5-minute Redis cache, so a profile view rarely waits
+    for Codeforces. Tests replace this function (it needs Postgres)."""
+    from cf_coach.agent.loop import pick_week, run_tool
+    from cf_coach.agent.request import DEFAULT_COUNT
+    from cf_coach.agent.tools import TOOL_FUNCTIONS, ToolContext
+    from cf_coach.api.item_actions import running_contests_cached
+
+    ctx = ToolContext(handle, session, now, running_contests=running_contests_cached(r),
+                      count=DEFAULT_COUNT)
+    profile_json = run_tool("get_tag_profile", "{}", ctx, TOOL_FUNCTIONS)
+    _, results = pick_week(ctx, profile_json, TOOL_FUNCTIONS)
+    return suggestion_out(ctx.tag_quota, ctx.tag_gaps, ctx.week_new, results)
+
+
+@router.get("/{handle}/suggestion", responses=ERRORS)
+def get_suggestion(handle: Handle, session: DbSession, r: RedisConn) -> SuggestionOut:
+    user = synced_user(session, handle)
+    suggestion = week_suggestion(session, r, user.handle, datetime.now(timezone.utc))
+    if suggestion is None:
+        raise ApiError(404, "not_found", "not enough problems to suggest a week")
+    return suggestion
 
 
 # ---------- progress ----------

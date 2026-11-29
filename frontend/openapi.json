@@ -763,6 +763,41 @@
         "title": "StepEvent",
         "type": "object"
       },
+      "SuggestionOut": {
+        "description": "The profile's \"Suggested this week\": what the plan's week would pick (pick_week, the\nsame code a plan run uses), so the promise matches the plan. 0 AI tokens.",
+        "properties": {
+          "high": {
+            "title": "High",
+            "type": "integer"
+          },
+          "low": {
+            "title": "Low",
+            "type": "integer"
+          },
+          "new_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New Tags",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags",
+          "new_tags",
+          "low",
+          "high"
+        ],
+        "title": "SuggestionOut",
+        "type": "object"
+      },
       "SyncStatusOut": {
         "properties": {
           "error": {
@@ -801,6 +836,17 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "submissions_read": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submissions Read"
           },
           "synced_at": {
             "anyOf": [
@@ -2218,6 +2264,71 @@
           }
         },
         "summary": "Get Progress",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{handle}/suggestion": {
+      "get": {
+        "operationId": "get_suggestion_api_users__handle__suggestion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "maxLength": 24,
+              "minLength": 3,
+              "pattern": "^[A-Za-z0-9_.-]+$",
+              "title": "Handle",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Get Suggestion",
         "tags": [
           "users"
         ]
