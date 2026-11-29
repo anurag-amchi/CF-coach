@@ -10,17 +10,22 @@ import { Terminal, TerminalLine } from "./terminal";
 export function Replay({
   trace,
   recordedAt,
+  title = "How this plan was made",
+  autoPlay = false,
   folded = false,
   onToggle,
 }: {
   trace: RunTrace;
   recordedAt: string;
+  title?: string;
+  autoPlay?: boolean; // the landing page: plays once by itself, from the first step
   folded?: boolean;
   onToggle?: () => void;
 }) {
   const total = trace.steps.length;
-  const [shown, setShown] = useState(total); // before ▶: the finished run, every step
-  const [playing, setPlaying] = useState(false);
+  // Before ▶: the finished run, every step. autoPlay: start empty and play.
+  const [shown, setShown] = useState(autoPlay ? 0 : total);
+  const [playing, setPlaying] = useState(autoPlay);
   const gapMs = Math.max(150, trace.done.latency_ms / Math.max(1, total));
 
   useEffect(() => {
@@ -43,7 +48,7 @@ export function Replay({
 
   return (
     <div className="space-y-2">
-      <Terminal title="How this plan was made" footer={folded ? footer : undefined} folded={folded} onToggle={onToggle}>
+      <Terminal title={title} footer={folded ? footer : undefined} folded={folded} onToggle={onToggle}>
         {trace.steps.slice(0, shown).map((s) => (
           <TerminalLine key={s.step} mark={s.ok ? "ok" : "fail"}>
             {s.summary}

@@ -191,3 +191,8 @@ export function getShowcaseFor(handle: string): Promise<Showcase> {
 export function copyShowcase(handle: string): Promise<Plan> {
   return request<Plan>("POST", `/api/showcase/${encodeURIComponent(handle)}/copy`);
 }
+
+// Every showcase handle with a stored plan, in SHOWCASE_HANDLES order (the landing page).
+export function getShowcases(): Promise<Showcase[]> {
+  return request<{ showcases: Showcase[] }>("GET", "/api/showcase").then((r) => r.showcases);
+}
