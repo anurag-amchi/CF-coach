@@ -5,6 +5,7 @@
 #           no API keys there: every test fakes what it needs)
 #   docker  build the image from the Dockerfile, so a broken Dockerfile fails here and
 #           not on the server at deploy time
+#   frontend  install the frontend's locked packages, run its tests (`npm test`)
 #
 # Nothing here uses secrets, deploys or calls Groq / Codeforces.
 
@@ -47,3 +48,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the image (not pushed anywhere)
         run: docker build -t cf-coach:ci .
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend   # every `run:` below starts inside frontend/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.16.0"     # the same Node as the laptop (runs .ts tests natively)
+          cache: npm                  # reuse downloaded packages between runs
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install the locked packages
+        run: npm ci                   # exactly package-lock.json; fails if it's out of date
+      - name: Run the tests
+        run: npm test
