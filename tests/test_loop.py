@@ -13,7 +13,7 @@ from cf_coach.agent.schemas import (
 from cf_coach.agent.tools import (
     SavedConstraints, SavedItem, ToolContext, ToolError, plan_summary,
 )
-from cf_coach.analytics.selection import ProblemRow, Profile
+from cf_coach.analytics.selection import ProblemRow, Profile, measured_floor
 
 NOW = datetime(2026, 10, 25, 12, tzinfo=timezone.utc)
 
@@ -166,6 +166,23 @@ def test_a_week_with_no_tags_gets_its_tags_and_searches_from_code():
         (f"{SEARCH_CALL_ID}-3", {"tag": "trees", "count": 6})]
     assert [m["role"] for m in result.messages[5:8]] == ["tool"] * 3
     assert result.steps == 1 and llm.seen[0][-1] == result.messages[7]   # no LLM step spent
+
+
+def test_a_heavy_solvers_week_counts_a_tag_after_2_percent_of_their_tries():
+    """1,000 problems tried -> a tag needs 20 tries, as on the profile's cards (#85, #86):
+    geometry (7) and trees (5) barely moved from the start value, so they don't count."""
+    llm = ScriptedLLM([scripted_reply("ok")])
+    ctx = week_ctx(count=3)
+    ctx._profile = Profile(1400, {}, attempted=1000)
+    tools = {**FAKE_TOOLS, "get_tag_profile": week_profile, "find_problems": search_returning(3)}
+    result = run_agent(llm, ctx, "plan my week", tools=tools)
+    assert ctx.tag_quota == {"strings": 2, "dp": 1}
+    assert ctx.week_floor == 20
+    assert "your weakest with 20+ attempts" in result.messages[1]["content"]
+
+
+def test_measured_floor_is_5_or_2_percent_of_tried_problems():
+    assert [measured_floor(n) for n in (0, 288, 300, 5427)] == [5, 6, 6, 109]
 
 
 def test_a_tag_that_cant_fill_the_band_is_skipped_for_the_next_weakest():
@@ -353,3 +370,37 @@ def test_allowed_tools():
 
 
 TOOL_SCHEMAS_NAMES = [s["function"]["name"] for s in TOOL_SCHEMAS]
+
+
+
+# ---------- adjust runs (#72) ----------
+
+def test_an_adjust_run_offers_the_current_plan_and_picks_no_week():
+    current = [SavedItem(id="2000B", contest_id=2000, idx="B", tag="dp", rating=1400, gap=0,
+                         facts="...", reason="A warm-up on dp.")]
+    ctx = week_ctx(count=4)                     # a week would be picked for a normal run
+    tools = {**FAKE_TOOLS, "get_tag_profile": week_profile, "find_problems": search_returning(3)}
+    result = run_agent(ScriptedLLM([scripted_reply("ok")]), ctx, "swap the dp one",
+                       tools=tools, current_plan=current)
+    assert ctx.offered["2000B"].tag == "dp"     # keepable without a search, under its tag
+    assert ctx.tag_quota == {} and ctx.tag_gaps == {}                  # no week rules
+    assert "changes the user's current plan: 2000B (dp, 1400, A warm-up on dp.)"         in result.messages[1]["content"]
+    assert not any(c["id"].startswith(SEARCH_CALL_ID) for m in result.messages
+                   for c in m.get("tool_calls") or [])                  # code searched nothing
+
+
+# ---------- the per-run token ceiling (#74) ----------
+
+def test_a_run_stops_before_the_call_that_would_pass_its_token_ceiling():
+    from cf_coach.agent.llm import assistant_message
+
+    def costly(text, calls=()):                 # LLMReply is frozen: build it with counts
+        return LLMReply(text, list(calls), 9_000, 1_000, assistant_message(text, list(calls)))
+    llm = ScriptedLLM([costly(None, [call("get_tag_profile")]),
+                       costly(None, [call("get_tag_profile", id="c2")]),
+                       costly("never sent")])
+    ctx = ToolContext("me", session=None, now=NOW)
+    result = run_agent(llm, ctx, "plan my week", tools=FAKE_TOOLS, start_with_profile=False,
+                       max_tokens=20_000)
+    assert result.outcome == "budget"
+    assert result.steps == 2 and result.input_tokens + result.output_tokens == 20_000

@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* Dark only (decision #84, confirmed 29 Nov). The `dark:` classes already in the pages
+   follow the `dark` class on <html> (layout.tsx), not the OS setting, so a visitor with a
+   light-mode OS never gets light-mode text on the dark page. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* B2 tokens (#84): a code editor's dark mood, friendly for people who never used one.
+   Small text needs 4.5:1 on both surfaces; every value below was checked (Task 7, #92). */
+:root {
+  color-scheme: dark;                /* native form controls and scrollbars match */
+
+  --page: #0f141a;                   /* the page */
+  --panel: #161b22;                  /* cards, inputs */
+  --line: #30363d;                   /* borders */
+  --ink: #e6edf3;                    /* body text            15.7:1 on page */
+  --muted: #8b949e;                  /* secondary text        5.6:1 on panel */
+  --dim: #7d8590;                    /* least important text  4.6:1 on panel */
+  --accent: #56d364;                 /* the one bright colour: links, ✓, focus */
+  --go: #238636;                     /* primary button (white text 4.6:1) */
+  --go-hover: #2ea043;
+  --alt: #1f6feb;                    /* secondary button, e.g. Adjust (white text 4.6:1) */
+  --alt-hover: #388bfd;
+  --terminal: #0b0f14;               /* the "what the AI coach does" panel */
+  --terminal-head: #11161d;
+  --run: #d2a8ff;                    /* ● a step in progress / saved */
+  --fail: #ff7b72;                   /* ✗ a step the model got wrong */
+
+  /* Codeforces rating colours, tuned for a dark page (CF's own expert #0000ff is 2.2:1
+     here). All 6.2:1 or more on both surfaces. lib/rating.ts maps ratings to them. */
+  --cf-newbie: #a0a7b0;
+  --cf-pupil: #3fb950;
+  --cf-specialist: #2bc4b6;
+  --cf-expert: #6ea8ff;
+  --cf-candidate-master: #c58af9;
+  --cf-master: #ff9f43;
+  --cf-grandmaster: #ff6b6b;
+
+  /* Chart tokens (#78): the dark steps only, now that the site is dark only. */
+  --viz-above: #338ced;
+  --viz-below: #eb6263;
+  --viz-grid: #27272a;
+  --viz-baseline: #52525b;
+  --viz-hover: rgba(255, 255, 255, 0.05);
+  --viz-text-primary: #e4e4e7;
+  --viz-text-secondary: #a1a1aa;
+}
+
+/* Tailwind utilities from the tokens: bg-page, bg-panel, border-line, text-ink, text-muted,
+   text-dim, text-accent, bg-go, hover:bg-go-hover, bg-alt, bg-terminal, ... */
+@theme inline {
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-dim: var(--dim);
+  --color-accent: var(--accent);
+  --color-go: var(--go);
+  --color-go-hover: var(--go-hover);
+  --color-alt: var(--alt);
+  --color-alt-hover: var(--alt-hover);
+  --color-terminal: var(--terminal);
+  --color-terminal-head: var(--terminal-head);
+  --color-run: var(--run);
+  --color-fail: var(--fail);
+  --font-sans: var(--font-geist-sans);   /* sentences */
+  --font-mono: var(--font-geist-mono);   /* data only: handles, ids, numbers, facts */
+}
+
+.viz-above { fill: var(--viz-above); background: var(--viz-above); }
+.viz-below { fill: var(--viz-below); background: var(--viz-below); }
+.viz-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* Keyboard focus is always visible (mouse clicks don't show it). */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

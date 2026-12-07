@@ -43,10 +43,11 @@ from cf_coach.agent.tools import (
     MIN_ATTEMPTS, MINUTES_PER_PROBLEM, TOOL_FUNCTIONS, ToolContext, ToolError, level_roles,
     plan_size, plan_summary, untried_tags, wanted_count, week_ladder, week_quota,
 )
-from cf_coach.analytics.selection import DIFFICULTY_GAPS
+from cf_coach.analytics.selection import DIFFICULTY_GAPS, measured_floor
 from cf_coach.db.models import AgentRun
 
 MAX_STEPS = 10     # LLM calls per run. A normal run needs about 5-8.
+MAX_RUN_TOKENS = 20_000   # web runs stop before an LLM call past this (#74); normal: 6-9k
 
 SYSTEM_PROMPT = """You are a Codeforces practice coach. Today is {today}.
 Build a practice plan for this week from the user's own data, using only the tools.
@@ -96,14 +97,14 @@ def allowed_tools(intent: str, tools: dict[str, Callable]) -> dict[str, Callable
 
 @dataclass
 class RunResult:
-    outcome: str                   # saved / no_plan / max_steps / error
+    outcome: str                   # saved / no_plan / max_steps / budget / error
     final_text: str | None
     messages: list[dict]
     steps: int                     # LLM calls made
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: int = 0
-    plan_id: int | None = None
+    plan_id: int | str | None = None   # str = a guest plan in Redis (api/guest.py)
     error: str | None = None
     model: str = ""
     nudges: int = 0                # SAVE_NUDGE messages sent (0 or 1)
@@ -113,9 +114,16 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
                  count: int | None = None, focus_tags: list[str] = (),
                  intent: str = "plan", week_tags: dict[str, int] | None = None,
                  week_gaps: dict[str, list[int]] | None = None,
-                 week_new: list[str] = ()) -> str:
-    """The request, plus the user's fixed constraints, so the model plans inside them."""
+                 week_new: list[str] = (), current: list = (),
+                 week_floor: int = MIN_ATTEMPTS) -> str:
+    """The request, plus the user's fixed constraints, so the model plans inside them.
+    `current` = the saved plan an adjust run changes (#72)."""
     notes = []
+    if current:
+        notes.append("this request changes the user's current plan: "
+                     + "; ".join(f"{i.id} ({i.tag}, {i.rating}, {i.reason})" for i in current)
+                     + ". Its problems are already loaded: keep every one the request doesn't "
+                     "touch, change only what it asks, then validate and save the whole plan")
     if intent == "question":
         notes.append("this is a question: answer it, don't build a plan")
     if (want := wanted_count(count, fixed.hours)) is not None:
@@ -123,7 +131,7 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
     if focus_tags:
         notes.append(f"focus tags: {', '.join(focus_tags)}")
     if week_tags and week_gaps:
-        weakest = f"your weakest with {MIN_ATTEMPTS}+ attempts"
+        weakest = f"your weakest with {week_floor}+ attempts"
         if not week_new:
             source = weakest
         elif set(week_tags) <= set(week_new):         # every tag is new
@@ -136,7 +144,7 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
                                  f"{level_roles(week_gaps[t], difficulty)}"
                                  for t in week_tags))
     elif week_tags:
-        notes.append(f"this week's tags (your weakest with {MIN_ATTEMPTS}+ attempts; their "
+        notes.append(f"this week's tags (your weakest with {week_floor}+ attempts; their "
                      "problems are loaded): "
                      + ", ".join(f"{t} x{n}" for t, n in week_tags.items()))
     if difficulty != "normal":
@@ -195,7 +203,10 @@ def pick_week(ctx: ToolContext, profile_json: str,
     if size < 1:
         return [], []
     avoid = ctx.user_constraints.avoid_tags
-    measured = [t.tag for t in tags if t.attempts >= MIN_ATTEMPTS and t.tag not in avoid]
+    # "measured" = 5 tries, or 2% of the problems tried for a heavy solver: the same rule as
+    # the profile's cards, so the weakest card and the week name the same topics (#86)
+    ctx.week_floor = measured_floor(ctx.profile().attempted)
+    measured = [t.tag for t in tags if t.attempts >= ctx.week_floor and t.tag not in avoid]
     need = 1 if size == 1 else size - 1           # tags a normal week uses (week_quota)
     lo, hi = DIFFICULTY_GAPS[ctx.difficulty]
     levels = set(range(lo, hi + 1, 100))
@@ -250,20 +261,32 @@ def tags_named(tags: list[TagSkillOut], names: list[str]) -> list[TagSkillOut]:
 def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STEPS,
               tools: dict[str, Callable] = TOOL_FUNCTIONS,
               on_message: Callable[[dict], None] = lambda m: None,
-              start_with_profile: bool = True) -> RunResult:
+              start_with_profile: bool = True, current_plan: list | None = None,
+              max_tokens: int | None = None) -> RunResult:
     """Run the loop for one user request. `on_message` sees every new message (CLI, SSE).
 
     start_with_profile: code calls get_tag_profile before the first model step and adds
     the call + result to the messages, so every run starts from the user's data (this was
     a prompt rule) and saves one LLM step.
+
+    max_tokens: stop with outcome "budget" before an LLM call once the run has used this
+    many tokens (#74). None = no ceiling (the CLI and evals); the web passes MAX_RUN_TOKENS.
+
+    current_plan: the saved items an "adjust" run changes (#72). They are offered up front
+    (so the model can keep them without searching again, each under its own tag) and
+    listed in the user message; code doesn't pick the week's tags, the request already
+    says what to change.
     """
+    for item in current_plan or []:
+        ctx.offer(item.contest_id, item.idx, item.tag)
     started = time.monotonic()
     tools = allowed_tools(ctx.intent, tools)
     schemas = [s for s in TOOL_SCHEMAS if s["function"]["name"] in tools]
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(today=ctx.now.date())},
         {"role": "user", "content": user_message(request, ctx.user_constraints, ctx.difficulty,
-                                                 ctx.count, ctx.focus_tags, ctx.intent)},
+                                                 ctx.count, ctx.focus_tags, ctx.intent,
+                                                 current=current_plan or [])},
     ]
     result = RunResult(outcome="max_steps", final_text=None, messages=messages, steps=0,
                        model=llm.model)
@@ -277,12 +300,14 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
             call = ToolCall(PROFILE_CALL_ID, "get_tag_profile", "{}")
             profile_json = run_tool(call.name, call.arguments, ctx, tools)
             searches, found = [], []
-            if ctx.intent == "plan" and not ctx.focus_tags:      # code picks the week's tags
+            if ctx.intent == "plan" and not ctx.focus_tags and not current_plan:
+                # code picks the week's tags (not for an adjust: the plan exists)
                 searches, found = pick_week(ctx, profile_json, tools)
                 if ctx.tag_quota:
                     messages[1]["content"] = user_message(
                         request, ctx.user_constraints, ctx.difficulty, ctx.count,
-                        ctx.focus_tags, ctx.intent, ctx.tag_quota, ctx.tag_gaps, ctx.week_new)
+                        ctx.focus_tags, ctx.intent, ctx.tag_quota, ctx.tag_gaps, ctx.week_new,
+                        week_floor=ctx.week_floor)
             add(assistant_message(None, [call]))
             add({"role": "tool", "tool_call_id": call.id, "content": profile_json})
             if searches:
@@ -290,6 +315,9 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
                 for c, content in zip(searches, found):
                     add({"role": "tool", "tool_call_id": c.id, "content": content})
         while result.steps < max_steps:
+            if max_tokens is not None and result.input_tokens + result.output_tokens >= max_tokens:
+                result.outcome = "budget"            # checked BEFORE a call: never one more
+                break
             try:
                 reply = llm.chat(messages, schemas)
             except ToolCallRejected as e:            # the model can fix it: tell it, go on
@@ -327,14 +355,20 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
     return result
 
 
-def save_run(session: Session, handle: str, result: RunResult) -> int:
-    """Write one agent_runs row. Returns its id."""
+def save_run(session: Session, handle: str, result: RunResult, web_run_id: str | None = None,
+             owner: str | None = None, kind: str | None = None) -> int:
+    """Write one agent_runs row. Returns its id. The web_run_id / owner / kind are set
+    for web runs only (the trace, GET /api/runs/{id}); the CLI and evals leave them NULL."""
     steps = list(result.messages)
     if result.error:
         steps.append({"role": "error", "content": result.error})
-    run = AgentRun(handle=handle, plan_id=result.plan_id, model=result.model, steps=steps,
+    # agent_runs.plan_id points at the plans table, so only a Postgres id goes there;
+    # a guest plan ("g_...") lives in Redis and gets NULL
+    plan_id = result.plan_id if isinstance(result.plan_id, int) else None
+    run = AgentRun(handle=handle, plan_id=plan_id, model=result.model, steps=steps,
                    input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-                   latency_ms=result.latency_ms, outcome=result.outcome)
+                   latency_ms=result.latency_ms, outcome=result.outcome,
+                   web_run_id=web_run_id, owner=owner, kind=kind, llm_calls=result.steps)
     session.add(run)
     session.commit()
     return run.id

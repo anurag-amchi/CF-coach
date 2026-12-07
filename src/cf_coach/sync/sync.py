@@ -12,6 +12,7 @@ Run it:  uv run python -m cf_coach.sync.sync TitanCoder1258
 
 import logging
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -60,22 +61,31 @@ def sync_problemset() -> int:
 
 # ---------- Submissions ----------
 
-def _fetch_new_submissions(handle: str, cursor: int | None) -> tuple[list[dict], int]:
+def _fetch_new_submissions(handle: str, cursor: int | None,
+                           on_page: Callable[[int], None] | None = None
+                           ) -> tuple[list[dict], int]:
     """Page through user.status (newest first) until we reach the cursor.
 
     cursor = the newest submission id already saved (None on a first sync).
+    on_page(n) is called after each page with the new submissions read so far: the web's
+    waiting screen shows it ("3,500 submissions so far", #84). Each page waits ~2 s for
+    the rate limiter, so a first sync of 13k submissions is ~28 calls.
     Returns (new submissions, number of pages fetched).
     """
     new, start, pages = [], 1, 0
     while True:
         page = get_user_submissions(handle, start=start, count=PAGE_SIZE)
         pages += 1
+        done = len(page) < PAGE_SIZE           # reached the user's oldest submission
         for s in page:
             if cursor is not None and s["id"] <= cursor:
-                return new, pages          # everything from here on is already saved
+                done = True                    # everything from here on is already saved
+                break
             new.append(s)
-        if len(page) < PAGE_SIZE:
-            return new, pages              # reached the user's oldest submission
+        if on_page:
+            on_page(len(new))
+        if done:
+            return new, pages
         start += PAGE_SIZE
 
 
@@ -109,8 +119,9 @@ def _next_cursor(cursor: int | None, new: list[dict]) -> int | None:
     return cursor
 
 
-def sync_user(handle: str) -> dict:
-    """Sync one user's profile and new submissions. Returns a small summary."""
+def sync_user(handle: str, on_page: Callable[[int], None] | None = None) -> dict:
+    """Sync one user's profile and new submissions. Returns a small summary.
+    on_page: see _fetch_new_submissions (the web sync reports progress with it)."""
     info = get_user_info([handle])[0]
     handle = info["handle"]                # CF's spelling (handles are case-insensitive)
 
@@ -119,7 +130,7 @@ def sync_user(handle: str) -> dict:
         cursor = session.scalar(select(User.last_synced_sub_id).where(User.handle == handle))
 
     # 2. Fetch from CF, outside any transaction (this can take many seconds).
-    new, pages = _fetch_new_submissions(handle, cursor)
+    new, pages = _fetch_new_submissions(handle, cursor, on_page)
     rows = [_submission_row(s, handle) for s in new if "contestId" in s["problem"]]
     skipped = len(new) - len(rows)         # rare: old problemset-only problems with no contest
 

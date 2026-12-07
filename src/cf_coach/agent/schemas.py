@@ -149,7 +149,7 @@ class ValidationOut(BaseModel):
 
 
 class SavePlanOut(BaseModel):
-    plan_id: int
+    plan_id: int | str             # str = a web guest's plan in Redis ("g_...")
     items: int
 
 

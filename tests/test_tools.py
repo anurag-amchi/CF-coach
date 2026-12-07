@@ -13,7 +13,7 @@ from cf_coach.agent.tools import (
     ToolError, all_tags, backlog_out, check_tags, effective_constraints, find_problems,
     first_solves_since, get_progress_since, get_upsolve_backlog, item_facts, plan_errors,
     plan_size, plan_summary, plan_tag, problem_id, problem_out, profile_out, progress_out,
-    save_plan, saved_items, user_constraints, validate_plan, wanted_count, week_ladder, week_quota, levels_text, level_roles, untried_tags,
+    save_plan, saved_items, user_constraints, validate_plan, wanted_count, week_ladder, week_quota, levels_text, level_roles, untried_tags, untried_tag_counts,
 )
 from cf_coach.analytics.attempts import SubmissionRow
 from cf_coach.analytics.selection import Candidate, ProblemRow, Profile
@@ -434,7 +434,7 @@ def test_save_stores_the_enforced_constraints_and_the_worked_out_items(monkeypat
     out = save_plan(ctx, SavePlanInput(items=[item("2000a")]))   # model: hours=None
     assert out.plan_id == 42 and ctx.saved_plan_id == 42
     assert session.added[0].constraints == {"hours": 4, "avoid_tags": ["geometry"],
-                                            "difficulty": "normal"}
+                                            "difficulty": "normal", "made_by": "ai"}
     # the JSON the plans row gets: the code's id spelling, tag, rating, gap and facts;
     # the model's reason
     assert session.added[0].items == [
@@ -660,6 +660,9 @@ def test_untried_tags_are_ranked_by_problems_in_the_rating_band():
     assert untried_tags(problems, set(), set(), 400) == ["math", "greedy", "sortings", "strings"]
     assert untried_tags(problems, set(), set(), 400, "harder") == ["dp", "math", "sortings",
                                                                    "strings"]   # 900-1100
+    # the counts behind that order: the profile's "never tried" card needs them (#85)
+    assert untried_tag_counts(problems, set(), set(), 400) == {
+        "math": 2, "greedy": 1, "sortings": 1, "strings": 1}
 
 
 def test_week_ladder_spreads_the_levels_and_the_weakest_tag_climbs():

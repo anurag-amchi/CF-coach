@@ -155,6 +155,26 @@ def plan_limits(request: PlanRequest) -> dict:
             "focus_tags": list(request.focus_tags)}
 
 
+def adjust_limits(request: PlanRequest, old) -> dict:
+    """The ToolContext fields for an "adjust" run (#72): the saved plan's settings
+    (`old`, its SavedConstraints), changed only where the new text says so.
+
+    No exact count and no focus-tag rule: "add 2 dp problems" parses as count 2 and focus
+    dp, which for an edit means "two more", not "a plan of exactly two dp problems". The
+    model reads the change from the text; validate_plan still checks everything else
+    (offered ids, the band, solved, running contests, hours, avoided tags).
+    """
+    from cf_coach.agent.schemas import PlanConstraints
+    avoid = list(old.avoid_tags) + [t for t in request.avoid_tags if t not in old.avoid_tags]
+    return {"intent": "plan",
+            "user_constraints": PlanConstraints(
+                hours=request.hours if request.hours is not None else old.hours,
+                avoid_tags=avoid),
+            "difficulty": request.difficulty or old.difficulty,
+            "count": None,
+            "focus_tags": []}
+
+
 # ---------- Manual check: the eval requests, parsed by the real model ----------
 
 if __name__ == "__main__":
