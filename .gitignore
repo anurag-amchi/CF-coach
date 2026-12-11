@@ -10,3 +10,4 @@ firebase.js
 # design mockups and browser-test logs (local only)
 .superpowers/
 .playwright-mcp/
+*.pem
