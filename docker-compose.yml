@@ -39,6 +39,7 @@ services:
   # Behind the "app" profile: `docker compose up -d` still starts only Postgres + Redis
   # (for running the code with uv on the laptop). The whole stack, as on the server:
   #   docker compose --profile app up -d --build     (--build: rebuild after code changes)
+  #   (the API is then reached through Caddy only: https://localhost, or the server's name)
   #   docker compose --profile app logs -f worker    (follow one service's output)
   #   docker compose --profile app down
   api:
@@ -51,6 +52,10 @@ services:
       DATABASE_URL: postgresql+pg8000://cfcoach:cfcoach@postgres:5432/cfcoach
       REDIS_URL: redis://redis:6379/0
       GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase.json
+      # Every request reaches the API through exactly one proxy we run: Caddy (#114).
+      # Caddy replaces any X-Forwarded-For a caller sends with the address it really saw,
+      # so the last entry is trustworthy and the guest cap uses it (#65).
+      TRUSTED_PROXY_HOPS: "1"
     volumes:
       # The Firebase key stays on the host; the container sees it read-only. The host
       # path comes from GOOGLE_APPLICATION_CREDENTIALS in .env.
@@ -61,8 +66,8 @@ services:
     # Bring the database schema up to date, then serve. Safe to repeat: alembic skips
     # migrations that are already applied.
     command: sh -c "python -m alembic upgrade head && uvicorn cf_coach.api.app:app --host 0.0.0.0 --port 8000"
-    ports:
-      - "127.0.0.1:8000:8000"
+    # No `ports:` on purpose (#114): port 8000 is open only inside Compose's network, so
+    # Caddy is the one way in. A request that skipped Caddy could fake X-Forwarded-For.
     depends_on:                    # start only once both say "healthy"
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -81,5 +86,25 @@ services:
       redis: {condition: service_healthy}
     restart: unless-stopped
 
+  # HTTPS in front of the API (decision #114; config in deploy/Caddyfile).
+  caddy:
+    profiles: ["app"]
+    image: caddy:2.11-alpine
+    environment:
+      # Read from .env: cfcoach.duckdns.org on the server; unset = localhost.
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports:
+      - "80:80"                    # Let's Encrypt's check + redirect to https
+      - "443:443"                  # the site itself
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data           # certificates: keep them, or every restart asks Let's
+                                   # Encrypt again and can hit its rate limit
+      - caddy_config:/config
+    depends_on: [api]
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:

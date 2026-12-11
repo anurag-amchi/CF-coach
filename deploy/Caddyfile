@@ -1,0 +1,14 @@
+# Caddy: the only thing on the server that faces the internet (decision #114).
+#
+# For the site address below, Caddy gets an HTTPS certificate from Let's Encrypt by itself
+# (and renews it), sends http:// visitors to https://, and forwards every request to the
+# API container. SITE_ADDRESS comes from .env: cfcoach.duckdns.org on the server; it falls
+# back to localhost on a laptop, where Caddy signs its own certificate instead.
+#
+# No `encode` (gzip) on purpose: compressing the run's event stream (SSE) would hold every
+# event back until the run ends, the same bug Next's proxy had (#80). Caddy passes
+# text/event-stream through unbuffered by default.
+
+{$SITE_ADDRESS:localhost} {
+	reverse_proxy api:8000
+}
