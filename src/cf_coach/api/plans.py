@@ -284,8 +284,7 @@ def post_code_plan(body: CodePlanIn, session: DbSession, r: RedisConn, me: Optio
     else:
         guest_id = guest.new_guest_id()
     now = datetime.now(timezone.utc)
-    ip = guest.client_ip(request.client.host if request.client else None,
-                         request.headers.get("x-forwarded-for"), guest.trusted_proxy_hops())
+    ip = guest.request_ip(request)
     retry_after = guest.take_daily_slot(r, guest.code_ip_key(ip, now), CODE_PLANS_PER_IP, now)
     if retry_after is not None:
         raise ApiError(429, "guest_limit", "that's enough plans for today; sign in for more",

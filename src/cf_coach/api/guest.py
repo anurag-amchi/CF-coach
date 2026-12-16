@@ -23,17 +23,20 @@ Design reasons: docs/decisions.md #64 (the plan store), #65 (guest runs, the IP 
 """
 
 import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 import redis
-from fastapi import Cookie, Response
+from fastapi import Cookie, Request, Response
 from sqlalchemy.orm import Session
 
 from cf_coach.agent.tools import DbPlanStore, PlanStore, SavedConstraints, SavedItem
@@ -158,6 +161,45 @@ def client_ip(peer: str | None, forwarded_for: str | None, hops: int) -> str:
     if not parts:
         return peer or "unknown"
     return parts[-hops] if len(parts) >= hops else parts[0]
+
+
+# Our Vercel proxy (frontend/src/proxy.ts) puts the visitor's IP in CLIENT_IP_HEADER, with
+# the shared secret beside it (#115). Behind Vercel, X-Forwarded-For can't be used: Caddy
+# only sees Vercel's machines, and Vercel publishes no fixed list of them to trust.
+CLIENT_IP_HEADER = "x-cfc-client-ip"
+PROXY_SECRET_HEADER = "x-cfc-proxy-secret"
+
+
+def proxy_secret() -> str | None:
+    """PROXY_SECRET, the same value in the server's .env and in Vercel's settings.
+    Unset (locally, in tests) = no request is believed, X-Forwarded-For rules alone."""
+    return os.environ.get("PROXY_SECRET") or None
+
+
+def vouched_ip(headers: Mapping[str, str], secret: str | None) -> str | None:
+    """The visitor's IP as our proxy reported it, or None if the request can't prove it came
+    from our proxy. Anyone can type these two headers; only our proxy knows the secret.
+    compare_digest takes the same time whatever the first wrong character, so the secret
+    can't be guessed one character at a time by timing the replies."""
+    if not secret:
+        return None
+    sent = headers.get(PROXY_SECRET_HEADER)
+    if not sent or not hmac.compare_digest(sent.encode(), secret.encode()):
+        return None
+    try:   # it becomes part of a Redis key: only a real IP address gets in
+        return str(ipaddress.ip_address(headers.get(CLIENT_IP_HEADER, "").strip()))
+    except ValueError:
+        return None
+
+
+def request_ip(request: Request) -> str:
+    """The caller's IP for the guest caps: what our Vercel proxy vouches for, else what
+    Caddy saw (X-Forwarded-For, TRUSTED_PROXY_HOPS), else the direct peer."""
+    vouched = vouched_ip(request.headers, proxy_secret())
+    if vouched is not None:
+        return vouched
+    return client_ip(request.client.host if request.client else None,
+                     request.headers.get("x-forwarded-for"), trusted_proxy_hops())
 
 
 def ip_key(ip: str, now: datetime) -> str:

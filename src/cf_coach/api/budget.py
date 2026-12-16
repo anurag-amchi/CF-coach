@@ -113,8 +113,7 @@ def get_budget(session: DbSession, r: RedisConn, me: OptionalAccount,
     if me is not None:  # an account: its own share left (the page greys out AI buttons at 0)
         mine = max(0, ACCOUNT_DAILY_TOKENS - tokens_used_today(session, now, owner=me.account.uid))
     if me is None:      # a guest: how many plans this IP may still start today
-        ip = guest.client_ip(request.client.host if request.client else None,
-                             request.headers.get("x-forwarded-for"), guest.trusted_proxy_hops())
+        ip = guest.request_ip(request)
         left = guest_plans_left(r, ip, now)
         if tokens_used_today(session, now, guests=True) + RUN_RESERVE > guest_cap():
             left = 0                    # this IP has a plan left, but guests' share is spent

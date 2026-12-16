@@ -85,8 +85,7 @@ def post_guest_run(body: RunIn, session, r, request: Request, response: Response
     owner = guest.guest_owner(guest_id)
     now = datetime.now(timezone.utc)
     budget.check_run_budget(session, owner, True, now)  # before the slot: a refusal costs none
-    ip = guest.client_ip(request.client.host if request.client else None,
-                         request.headers.get("x-forwarded-for"), guest.trusted_proxy_hops())
+    ip = guest.request_ip(request)
     retry_after = guest.take_guest_slot(r, ip, now)
     if retry_after is not None:
         raise ApiError(429, "guest_limit",

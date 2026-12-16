@@ -357,6 +357,43 @@ def test_client_ip_trusts_only_our_proxies(peer, xff, hops, expected):
     assert guest.client_ip(peer, xff, hops) == expected
 
 
+SECRET = "s3cret-from-vercel"
+VOUCHED = {guest.PROXY_SECRET_HEADER: SECRET, guest.CLIENT_IP_HEADER: "203.0.113.7"}
+
+
+@pytest.mark.parametrize("headers, secret, expected", [
+    (VOUCHED, SECRET, "203.0.113.7"),
+    ({**VOUCHED, guest.CLIENT_IP_HEADER: " 2001:db8::1 "}, SECRET, "2001:db8::1"),
+    (VOUCHED, None, None),                                          # server has no secret set
+    ({**VOUCHED, guest.PROXY_SECRET_HEADER: "guess"}, SECRET, None),  # wrong secret
+    ({guest.CLIENT_IP_HEADER: "203.0.113.7"}, SECRET, None),        # no secret sent
+    ({**VOUCHED, guest.CLIENT_IP_HEADER: "x:1:2:3:4"}, SECRET, None),  # not an IP (a Redis key!)
+    ({guest.PROXY_SECRET_HEADER: SECRET}, SECRET, None),            # no IP sent
+])
+def test_only_our_proxy_can_name_the_visitor_ip(headers, secret, expected):
+    assert guest.vouched_ip(headers, secret) == expected
+
+
+@pytest.mark.parametrize("secret, counted_ip", [
+    (SECRET, "203.0.113.7"),       # from our Vercel proxy: the visitor's IP is counted
+    (None, "6.6.6.6"),             # secret unset: the headers are ignored, Caddy's rule wins
+])
+def test_a_guest_run_counts_the_ip_our_proxy_vouches_for(api, monkeypatch, secret, counted_ip):
+    client, r, who = api
+    who["me"] = None
+    if secret:
+        monkeypatch.setenv("PROXY_SECRET", secret)
+    else:
+        monkeypatch.delenv("PROXY_SECRET", raising=False)
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    resp = client.post("/api/runs", json={"kind": "plan", "handle": "titancoder1258",
+                                          "request": "plan my week"},
+                       headers={**VOUCHED, "x-forwarded-for": "6.6.6.6"})
+    assert resp.status_code == 202
+    assert [k for k in r.data if k.startswith("guest:ip:")] == [
+        guest.ip_key(counted_ip, datetime.now(timezone.utc))]
+
+
 def test_the_daily_counter_resets_at_utc_midnight():
     r = FakeRedis()
     late = datetime(2026, 11, 27, 23, 59, 30, tzinfo=timezone.utc)
