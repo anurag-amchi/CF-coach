@@ -31,8 +31,8 @@ jobs:
     env:
       UV_PYTHON: "3.14.5"     # the same Python as the laptop and the Docker image
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2   # full version: setup-uv has no moving v10 tag
         with:
           version: "0.13.0"   # the same uv as the laptop
           enable-cache: true  # reuse downloaded packages between runs (keyed on uv.lock)
@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the image (not pushed anywhere)
         run: docker build -t cf-coach:ci .
 
@@ -56,8 +56,8 @@ jobs:
       run:
         working-directory: frontend   # every `run:` below starts inside frontend/
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.16.0"     # the same Node as the laptop (runs .ts tests natively)
           cache: npm                  # reuse downloaded packages between runs
