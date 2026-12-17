@@ -5,7 +5,7 @@ a guest already had their free AI plan, or the model fails mid-run (#84, design 
 
 It is the AI plan minus the model: the same get_tag_profile call, the same pick_week (the
 week's tags and the level of each problem), the same find_problems results, and the same
-save_plan, so the same validate_plan rules check it. What's missing is the model's one
+validate_plan and save_plan, so the same rules check it. What's missing is the model's one
 sentence per problem: code writes a plain role line instead ("Warm-up: DP at your
 level."), and the page shows the facts line as the main text. 0 tokens.
 
@@ -16,8 +16,8 @@ no week rule to follow; a code plan doesn't guess.
 import json
 from collections.abc import Callable
 
-from cf_coach.agent.schemas import PlanItem, SavePlanInput
-from cf_coach.agent.tools import TOOL_FUNCTIONS, ToolContext, role_word
+from cf_coach.agent.schemas import PlanItem, SavePlanInput, ValidatePlanInput
+from cf_coach.agent.tools import TOOL_FUNCTIONS, ToolContext, ToolError, role_word
 from cf_coach.analytics.insights import tag_name
 
 ROLE_LINES = {
@@ -76,5 +76,9 @@ def make_code_plan(ctx: ToolContext,
     items = code_plan_items(ctx, results)
     if items is None:
         return None
-    tools["save_plan"](ctx, SavePlanInput(items=items, constraints=ctx.user_constraints))
+    checked = tools["validate_plan"](ctx, ValidatePlanInput(items=items,
+                                                            constraints=ctx.user_constraints))
+    if not checked.ok:                           # a bug in this file, not the user's fault
+        raise ToolError("the code plan breaks the rules: " + "; ".join(checked.errors))
+    tools["save_plan"](ctx, SavePlanInput())
     return ctx.saved_plan_id

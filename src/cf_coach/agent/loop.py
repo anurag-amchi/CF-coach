@@ -71,17 +71,17 @@ Rules:
   in the week (warm-up, step-up or stretch, as the note names it). Write no digits and no
   gap, level, rating or count: code prints those numbers next to the reason. Every reason
   must be different. Example: "A warm-up on string hashing before the stretch problem."
-- When validate_plan returns ok, call the save_plan tool with the same items. Saving ends
-  the run: code then shows the plan to the user.
+- When validate_plan returns ok, call the save_plan tool. It takes no arguments: it saves
+  the plan you just validated. Saving ends the run: code then shows the plan to the user.
 - If the message is a question (the note says so), answer it briefly in plain sentences
   (no tables) from the tools' data; you have only the read-only tools then."""
 
 READ_ONLY_TOOLS = ("get_tag_profile", "get_upsolve_backlog", "find_problems",
                    "get_progress_since")
 # Sent once when the model stops after an ok validate_plan without saving: gpt-oss
-# sometimes writes the save_plan arguments as text instead of calling the tool (#41).
+# sometimes answers in text instead of calling the tool (#41).
 SAVE_NUDGE = ("validate_plan returned ok, but no plan was saved. Call the save_plan tool "
-              "now with the same items: a tool call, not text.")
+              "now (no arguments): a tool call, not text.")
 PROFILE_CALL_ID = "code-get_tag_profile"     # the call code makes before the first step
 SEARCH_CALL_ID = "code-find_problems"        # + "-1", "-2"...: the week's searches (#43)
 SEARCH_PER_LEVEL = 2                         # problems per level in each week search (#44)

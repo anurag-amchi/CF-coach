@@ -347,15 +347,40 @@ def test_save_refuses_an_invalid_plan_without_touching_the_db(monkeypatch):
     monkeypatch.setattr(tools, "check_plan",
                         lambda ctx, items, c: (["item 1 (2000C): too easy"], []))
     ctx = ToolContext("me", session=None, now=TODAY)          # session=None: any DB use crashes
+    ctx.validated_plan = ValidatePlanInput(items=[item("2000C")])   # e.g. the contest just started
     with pytest.raises(ToolError, match="plan not saved.*too easy"):
-        save_plan(ctx, SavePlanInput(items=[item("2000C")]))
+        save_plan(ctx, SavePlanInput())
     assert ctx.saved_plan_id is None
+
+
+def test_save_needs_an_ok_validation_first(monkeypatch):
+    running = fake_plan_data(monkeypatch)
+    ctx = ToolContext("me", session=None, now=TODAY, running_contests=running,
+                      plan_store=MemoryPlanStore(), offered=offered_as_dp(plan_setup()[0]))
+    with pytest.raises(ToolError, match="nothing to save.*validate_plan"):
+        save_plan(ctx, SavePlanInput())
+    validate_plan(ctx, ValidatePlanInput(items=[item("2000A")]))          # ok
+    validate_plan(ctx, ValidatePlanInput(items=[item("2000C")]))          # then a broken one
+    with pytest.raises(ToolError, match="nothing to save"):               # not the older ok one
+        save_plan(ctx, SavePlanInput())
+    assert ctx.saved_plan_id is None
+
+
+def test_save_writes_exactly_the_plan_that_was_approved(monkeypatch):
+    running = fake_plan_data(monkeypatch)
+    store = MemoryPlanStore()
+    ctx = ToolContext("me", session=None, now=TODAY, running_contests=running,
+                      plan_store=store, offered=offered_as_dp(plan_setup()[0]))
+    validate_plan(ctx, ValidatePlanInput(items=[item("2000A")]))
+    out = save_plan(ctx, SavePlanInput())
+    assert out.items == 1
+    assert [(i.id, i.reason) for i in store.plans[out.plan_id][1]] == [("2000A", "why 2000A")]
 
 
 def test_save_only_once_per_run():
     ctx = ToolContext("me", session=None, now=TODAY, saved_plan_id=7)
     with pytest.raises(ToolError, match="already saved in this run"):
-        save_plan(ctx, SavePlanInput(items=[item("2000A")]))
+        save_plan(ctx, SavePlanInput())
 
 
 # ---------- the user's fixed constraints (decision #32) ----------
@@ -431,7 +456,8 @@ def test_save_stores_the_enforced_constraints_and_the_worked_out_items(monkeypat
     ctx = ToolContext("me", session=session, now=TODAY, running_contests=running,
                       user_constraints=PlanConstraints(hours=4, avoid_tags=["geometry"]),
                       offered=offered_as_dp(plan_setup()[0]))
-    out = save_plan(ctx, SavePlanInput(items=[item("2000a")]))   # model: hours=None
+    validate_plan(ctx, ValidatePlanInput(items=[item("2000a")]))   # model: hours=None
+    out = save_plan(ctx, SavePlanInput())
     assert out.plan_id == 42 and ctx.saved_plan_id == 42
     assert session.added[0].constraints == {"hours": 4, "avoid_tags": ["geometry"],
                                             "difficulty": "normal", "made_by": "ai"}
@@ -472,8 +498,9 @@ def test_memory_store_keeps_the_plan_out_of_the_database(monkeypatch):
     store = MemoryPlanStore()
     ctx = ToolContext("me", session=None, now=TODAY, running_contests=running,   # no DB
                       plan_store=store, offered=offered_as_dp(plan_setup()[0]))
-    out = save_plan(ctx, SavePlanInput(items=[item("2000A")],
-                                       constraints=PlanConstraints(hours=2)))
+    validate_plan(ctx, ValidatePlanInput(items=[item("2000A")],
+                                         constraints=PlanConstraints(hours=2)))
+    out = save_plan(ctx, SavePlanInput())
     assert out.plan_id == 1 and ctx.saved_plan_id == 1
     constraints, items = store.plans[1]
     assert constraints.hours == 2 and [(i.contest_id, i.idx) for i in items] == [(2000, "A")]

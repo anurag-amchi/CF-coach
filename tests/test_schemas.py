@@ -88,8 +88,10 @@ def test_plan_needs_at_least_one_item():
         parse_args(ValidatePlanInput, '{"items": []}')
 
 
-def test_save_plan_takes_the_same_arguments_as_validate_plan():
-    raw = json.dumps({"items": [ITEM], "constraints": {"hours": 5, "avoid_tags": ["geometry"]}})
-    saved = parse_args(SavePlanInput, raw)
-    assert saved.constraints.avoid_tags == ["geometry"]
-    assert saved.model_dump() == parse_args(ValidatePlanInput, raw).model_dump()
+def test_save_plan_takes_no_arguments():
+    """It saves the plan validate_plan approved, so the model never retypes the list (#117)."""
+    schema = next(t["function"] for t in TOOL_SCHEMAS if t["function"]["name"] == "save_plan")
+    assert schema["parameters"]["properties"] == {}
+    assert parse_args(SavePlanInput, "{}") == SavePlanInput()
+    with pytest.raises(ToolArgsError, match="items"):
+        parse_args(SavePlanInput, json.dumps({"items": [ITEM]}))

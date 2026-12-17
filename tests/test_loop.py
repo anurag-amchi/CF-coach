@@ -29,7 +29,7 @@ SAVED_ITEM = SavedItem(id="2000B", contest_id=2000, idx="B", tag="dp", rating=15
 def fake_save(ctx, args):
     ctx.saved_plan_id = 42
     ctx.saved_plan = (SavedConstraints(), [SAVED_ITEM])
-    return SavePlanOut(plan_id=42, items=len(args.items))
+    return SavePlanOut(plan_id=42, items=1)
 
 
 def fake_impossible(ctx, args):
@@ -74,7 +74,7 @@ def test_system_prompt_has_todays_date():
 
 
 def test_saving_a_plan_ends_the_run_with_a_code_written_summary():
-    result, llm = run([scripted_reply(calls=[call("save_plan", PLAN)]), scripted_reply("| a table |")])
+    result, llm = run([scripted_reply(calls=[call("save_plan")]), scripted_reply("| a table |")])
     assert (result.outcome, result.plan_id) == ("saved", 42)
     assert result.steps == 1 and len(llm.seen) == 1          # no LLM call after the save
     assert result.final_text == plan_summary(SavedConstraints(), [SAVED_ITEM])
@@ -82,7 +82,7 @@ def test_saving_a_plan_ends_the_run_with_a_code_written_summary():
 
 
 def fake_validate_ok(ctx, args):
-    ctx.validated_ok = True
+    ctx.validated_plan = args
     return ValidationOut(ok=True, errors=[])
 
 
@@ -97,7 +97,7 @@ def test_save_written_as_text_after_an_ok_validation_gets_one_nudge():
     result, llm = run_with_validate([
         scripted_reply(calls=[call("validate_plan", PLAN)]),
         scripted_reply(PLAN),                                  # the slip: the save as text
-        scripted_reply(calls=[call("save_plan", PLAN, id="c2")]),
+        scripted_reply(calls=[call("save_plan", id="c2")]),
     ])
     assert (result.outcome, result.plan_id, result.nudges, result.steps) == ("saved", 42, 1, 3)
     assert {"role": "user", "content": SAVE_NUDGE} in result.messages
@@ -258,7 +258,7 @@ def test_focus_tags_or_questions_get_no_week_tags():
 def test_a_failed_save_does_not_end_the_run():
     def refuse(ctx, args):
         raise ToolError("plan not saved, it breaks these rules: ...")
-    llm = ScriptedLLM([scripted_reply(calls=[call("save_plan", PLAN)]), scripted_reply("sorry")])
+    llm = ScriptedLLM([scripted_reply(calls=[call("save_plan")]), scripted_reply("sorry")])
     ctx = ToolContext("me", session=None, now=NOW)
     result = run_agent(llm, ctx, "plan my week", tools={**FAKE_TOOLS, "save_plan": refuse},
                        start_with_profile=False)
@@ -267,7 +267,7 @@ def test_a_failed_save_does_not_end_the_run():
 
 def test_fixable_errors_go_back_to_the_model_and_the_run_continues():
     result, _ = run([
-        scripted_reply(calls=[call("save_plan", '{"items": []}', id="a"),     # bad args
+        scripted_reply(calls=[call("save_plan", '{"items": []}', id="a"),     # takes no args
                               call("find_problems", '{"tag": "DP"}', id="b"),  # ToolError
                               call("no_such_tool", id="c")]),                  # unknown
         scripted_reply("sorry"),
@@ -353,7 +353,7 @@ def test_code_loads_the_profile_before_the_first_step():
 
 
 def test_a_question_gets_only_read_only_tools():
-    result, llm = run([scripted_reply(calls=[call("save_plan", PLAN)]), scripted_reply("ok")],
+    result, llm = run([scripted_reply(calls=[call("save_plan")]), scripted_reply("ok")],
                       intent="question")
     assert "save_plan" not in llm.tool_names[0] and "get_tag_profile" in llm.tool_names[0]
     error = json.loads(result.messages[3]["content"])["error"]

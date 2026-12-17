@@ -77,8 +77,12 @@ class ValidatePlanInput(ToolInput):
     constraints: PlanConstraints = Field(default_factory=PlanConstraints)
 
 
-class SavePlanInput(ValidatePlanInput):
-    """Same fields as validate_plan. save_plan runs the validation again before it writes."""
+class SavePlanInput(ToolInput):
+    """No arguments: save_plan saves the plan the last ok validate_plan checked (#117).
+
+    It used to take the items again. The model had just written that list for validate_plan,
+    and sometimes it shortened the copy to {"..."}, which isn't JSON, so Groq refused it.
+    """
 
 
 # ---------- Outputs (what the tools send back) ----------
@@ -178,7 +182,8 @@ TOOLS: dict[str, tuple[str, type[ToolInput]]] = {
         "running contest, no avoided tags). Returns every broken rule.",
         ValidatePlanInput),
     "save_plan": (
-        "Save the plan for the user. Call only after validate_plan returned ok=true.",
+        "Save the plan that validate_plan just approved, exactly as you sent it there. Takes "
+        "no arguments. Call only after validate_plan returned ok=true.",
         SavePlanInput),
 }
 

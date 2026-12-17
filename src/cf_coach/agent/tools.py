@@ -138,9 +138,10 @@ class ToolContext:
     focus_tags: list[str] = field(default_factory=list)   # every item must practise one
     # set by save_plan with saved_plan_id; the loop builds the closing summary from it
     saved_plan: tuple[SavedConstraints, list[SavedItem]] | None = None
-    # did the latest validate_plan return ok? The loop nudges a model that stops after an
-    # ok validation without calling save_plan (decision #41)
-    validated_ok: bool = False
+    # the arguments of the latest validate_plan if it returned ok, else None. save_plan takes
+    # no arguments and saves this (#117); the loop also nudges a model that stops after an
+    # ok validation without calling save_plan (#41)
+    validated_plan: ValidatePlanInput | None = None
     # tag -> exact number of problems, when code picked the week's tags (no focus tags in
     # the request; see week_quota). Empty = no rule. Set by the loop. Decision #43.
     tag_quota: dict[str, int] = field(default_factory=dict)
@@ -159,6 +160,10 @@ class ToolContext:
     _problems: list[ProblemRow] | None = field(default=None, repr=False)
     _solved: set[tuple[int, str]] | None = field(default=None, repr=False)
     _profile: Profile | None = field(default=None, repr=False)
+
+    @property
+    def validated_ok(self) -> bool:
+        return self.validated_plan is not None
 
     def plan_focus(self) -> list[str]:
         """The tags a plan item must practise: the asked ones, else the week's picked ones."""
@@ -692,19 +697,24 @@ def check_plan(ctx: ToolContext, items: list[PlanItem],
 def validate_plan(ctx: ToolContext, args: ValidatePlanInput) -> ValidationOut:
     constraints = effective_constraints(ctx.user_constraints, args.constraints)
     errors, _ = check_plan(ctx, args.items, constraints)
-    ctx.validated_ok = not errors
+    ctx.validated_plan = None if errors else args
     return ValidationOut(ok=not errors, errors=errors)
 
 
 def save_plan(ctx: ToolContext, args: SavePlanInput) -> SavePlanOut:
-    """Validate again, then save as the user's one active plan (older ones -> replaced).
+    """Save the plan the last validate_plan approved, as the user's one active plan (older
+    ones -> replaced). The rules run once more first: nothing is written unchecked.
 
     The saved constraints are the ones that were enforced, not just what the model sent.
     """
     if ctx.saved_plan_id is not None:
         raise ToolError(f"a plan was already saved in this run (plan {ctx.saved_plan_id})")
-    constraints = effective_constraints(ctx.user_constraints, args.constraints)
-    errors, items = check_plan(ctx, args.items, constraints)
+    plan = ctx.validated_plan
+    if plan is None:
+        raise ToolError("nothing to save: call validate_plan with the plan first, and save_plan "
+                        "only after it returns ok=true")
+    constraints = effective_constraints(ctx.user_constraints, plan.constraints)
+    errors, items = check_plan(ctx, plan.items, constraints)
     if errors:
         raise ToolError("plan not saved, it breaks these rules: " + "; ".join(errors)
                         + ". Fix them and call validate_plan again.")
@@ -714,7 +724,7 @@ def save_plan(ctx: ToolContext, args: SavePlanInput) -> SavePlanOut:
     plan_id = store.save(ctx.handle, saved, items)
     ctx.saved_plan_id = plan_id
     ctx.saved_plan = (saved, items)
-    return SavePlanOut(plan_id=plan_id, items=len(args.items))
+    return SavePlanOut(plan_id=plan_id, items=len(items))
 
 
 class DbPlanStore(PlanStore):
@@ -800,7 +810,7 @@ if __name__ == "__main__":
         ]
         bad_plan = ValidatePlanInput(items=bad, constraints=PlanConstraints(
             hours=3, avoid_tags=["trees"]))
-        good_plan = SavePlanInput(items=good, constraints=PlanConstraints(hours=3))
+        good_plan = ValidatePlanInput(items=good, constraints=PlanConstraints(hours=3))
         for title, plan in (("broken plan", bad_plan), ("good plan", good_plan)):
             print(f"\nvalidate_plan, {title}:\n{validate_plan(ctx, plan).model_dump_json(indent=1)}")
 
@@ -819,8 +829,8 @@ if __name__ == "__main__":
         ctx.difficulty = "normal"
 
         if "--save" in sys.argv:
-            print("\nsave_plan:", save_plan(ctx, good_plan))
+            print("\nsave_plan:", save_plan(ctx, SavePlanInput()))
             try:
-                save_plan(ctx, good_plan)
+                save_plan(ctx, SavePlanInput())
             except ToolError as e:
                 print("save_plan again:", e)

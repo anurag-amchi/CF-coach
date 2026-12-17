@@ -14,6 +14,7 @@ Run (one real call):  uv run python -m cf_coach.agent.llm
 Design reasons: docs/decisions.md #24.
 """
 
+import logging
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -22,6 +23,8 @@ from dotenv import load_dotenv
 
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+
+log = logging.getLogger("cf_coach.agent")
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,9 @@ class GroqLLM(LLM):
         except BadRequestError as e:
             if e.code == "tool_use_failed":
                 body = e.body if isinstance(e.body, dict) else {}
+                # what the model really wrote; without it #110 looked like a mystery
+                log.warning("Groq refused a tool call: %s | model wrote: %.1000s",
+                            body.get("message"), body.get("failed_generation"))
                 raise ToolCallRejected(body.get("message", str(e))) from None
             raise
         return parse_response(resp)
