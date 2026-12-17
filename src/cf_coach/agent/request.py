@@ -2,7 +2,7 @@
 
     "Challenge me: 3 hard dp problems."
     -> PlanRequest(intent="plan", count=3, hours=None, focus_tags=["dp"], avoid_tags=[],
-                   difficulty="harder")
+                   difficulty="harder", running_contest=False)
 
 Why a separate step: limits that exist only in the text ("4 hours", "3 problems", "hard")
 were prompt rules the model could ignore (#33). Once they are fields, code enforces them:
@@ -19,7 +19,7 @@ A bad reply gets one retry with the error. If it still fails, or the call itself
 parse_request returns EMPTY plus a warning, so a run is never blocked by the parser.
 
 Run (parses the eval requests live):  uv run python -m cf_coach.agent.request
-Design reasons: docs/decisions.md #37, #38.
+Design reasons: docs/decisions.md #37, #38, #120 (running_contest).
 """
 
 import time
@@ -43,10 +43,13 @@ class PlanRequest(BaseModel):
     focus_tags: list[str] = Field(description="Tags they want to practise.")
     avoid_tags: list[str] = Field(description="Tags they don't want.")
     difficulty: Difficulty | None
+    # never granted; code uses it to say why on the plan (#120)
+    running_contest: bool = Field(description="They want problems from a contest that is "
+                                              "running right now.")
 
 
 EMPTY = PlanRequest(intent="plan", count=None, hours=None, focus_tags=[], avoid_tags=[],
-                    difficulty=None)
+                    difficulty=None, running_contest=False)
 
 SYSTEM_PROMPT = """You read one message sent to a Codeforces practice coach and fill in a JSON object.
 Fill in only what the user said; use null or [] for anything they did not say.
@@ -59,7 +62,10 @@ Fill in only what the user said; use null or [] for anything they did not say.
   Use Codeforces tag names only ("DP" -> "dp", "graph" -> "graphs").
   Words about difficulty ("hard", "easy") are not tags.
 - difficulty: "harder" for hard / challenge / above my level; "easier" for easy / warm-up /
-  rusty / revision; "normal" for "my level"; null if they don't say."""
+  rusty / revision; "normal" for "my level"; null if they don't say.
+- running_contest: true only if they ask for problems from a contest that is live right now
+  ("the current round", "the contest that is running"). Preparing for a future contest, or
+  wanting recent contest problems, is false."""
 
 MAX_ATTEMPTS = 2
 
@@ -152,7 +158,8 @@ def plan_limits(request: PlanRequest) -> dict:
                                                 avoid_tags=list(request.avoid_tags)),
             "difficulty": request.difficulty or "normal",
             "count": count,
-            "focus_tags": list(request.focus_tags)}
+            "focus_tags": list(request.focus_tags),
+            "asked_running_contest": request.running_contest}
 
 
 def adjust_limits(request: PlanRequest, old) -> dict:
@@ -172,7 +179,8 @@ def adjust_limits(request: PlanRequest, old) -> dict:
                 avoid_tags=avoid),
             "difficulty": request.difficulty or old.difficulty,
             "count": None,
-            "focus_tags": []}
+            "focus_tags": [],
+            "asked_running_contest": request.running_contest}
 
 
 # ---------- Manual check: the eval requests, parsed by the real model ----------

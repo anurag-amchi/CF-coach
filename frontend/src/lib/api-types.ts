@@ -524,6 +524,8 @@ export interface components {
              * @enum {string}
              */
             made_by: "ai" | "code";
+            /** Note */
+            note?: string | null;
             /** Saved */
             saved: boolean;
             /** Summary */

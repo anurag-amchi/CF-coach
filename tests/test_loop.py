@@ -11,7 +11,7 @@ from cf_coach.agent.schemas import (
     TOOL_SCHEMAS, ValidationOut,
 )
 from cf_coach.agent.tools import (
-    SavedConstraints, SavedItem, ToolContext, ToolError, plan_summary,
+    RUNNING_CONTEST_NOTE, SavedConstraints, SavedItem, ToolContext, ToolError, plan_summary,
 )
 from cf_coach.analytics.selection import ProblemRow, Profile, measured_floor
 
@@ -79,6 +79,17 @@ def test_saving_a_plan_ends_the_run_with_a_code_written_summary():
     assert result.steps == 1 and len(llm.seen) == 1          # no LLM call after the save
     assert result.final_text == plan_summary(SavedConstraints(), [SAVED_ITEM])
     assert result.messages[-1]["role"] == "tool"              # the save result is the last message
+
+
+def test_the_closing_text_says_why_a_running_contest_was_not_used():
+    def save(ctx, args):
+        ctx.saved_plan_id = 42
+        ctx.saved_plan = (SavedConstraints(asked_running_contest=True), [SAVED_ITEM])
+        return SavePlanOut(plan_id=42, items=1)
+    llm = ScriptedLLM([scripted_reply(calls=[call("save_plan")])])
+    result = run_agent(llm, ToolContext("me", session=None, now=NOW), "the running contest",
+                       tools={**FAKE_TOOLS, "save_plan": save}, start_with_profile=False)
+    assert result.final_text == f"{plan_summary(SavedConstraints(), [SAVED_ITEM])} {RUNNING_CONTEST_NOTE}"
 
 
 def fake_validate_ok(ctx, args):

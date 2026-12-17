@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cf_coach.agent.tools import SavedConstraints, SavedItem, plan_summary
+from cf_coach.agent.tools import SavedConstraints, SavedItem, plan_note, plan_summary
 from cf_coach.analytics.selection import (
     ProblemRow, Profile, build_profile, load_problems, load_solved,
 )
@@ -71,7 +71,8 @@ def plan_out(plan_id: int | str, handle: str, created_at, constraints: SavedCons
             tag=i.tag, rating=i.rating, gap=i.gap, facts=i.facts, reason=i.reason,
             solved=(i.contest_id, i.idx) in solved,
         ) for i in items],          # stored easiest first (#36): keep that order
-        saved=expires_at is None, expires_at=expires_at, made_by=constraints.made_by)
+        saved=expires_at is None, expires_at=expires_at, made_by=constraints.made_by,
+        note=plan_note(constraints))
 
 
 # ---------- DB reads (the tests replace these three) ----------

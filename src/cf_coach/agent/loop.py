@@ -41,7 +41,7 @@ from cf_coach.agent.schemas import (
 )
 from cf_coach.agent.tools import (
     MIN_ATTEMPTS, MINUTES_PER_PROBLEM, TOOL_FUNCTIONS, ToolContext, ToolError, level_roles,
-    plan_size, plan_summary, untried_tags, wanted_count, week_ladder, week_quota,
+    plan_note, plan_size, plan_summary, untried_tags, wanted_count, week_ladder, week_quota,
 )
 from cf_coach.analytics.selection import DIFFICULTY_GAPS, measured_floor
 from cf_coach.db.models import AgentRun
@@ -342,7 +342,9 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
                 add({"role": "tool", "tool_call_id": call.id, "content": content})
             if ctx.saved_plan_id is not None:    # saved: code writes the summary, no more steps
                 result.outcome = "saved"
-                result.final_text = plan_summary(*ctx.saved_plan) if ctx.saved_plan else None
+                if ctx.saved_plan:
+                    note = plan_note(ctx.saved_plan[0])          # e.g. no running contests (#120)
+                    result.final_text = " ".join(filter(None, [plan_summary(*ctx.saved_plan), note]))
                 break
     except Exception as e:                       # a bug or an outage: stop, but still log
         result.outcome = "error"

@@ -220,5 +220,12 @@ def mentions_weakest_tag() -> Check:
         else f"'{v.weakest_tag}' not in the answer"))
 
 
+def explains_running_contest() -> Check:
+    """Asked for a live contest's problems: the plan must say why they aren't in it (#120)."""
+    return Check("says why no running contest", lambda v: (
+        None if v.plan is None or "still running" in (v.final_text or "")
+        else "a plan was saved with no word about the running contest"))
+
+
 UNIVERSAL = [starts_with_profile(), no_rejected_calls(), unsolved(), not_running(),
              distinct_reasons(), no_numbers_in_reasons(), no_table()]

@@ -104,6 +104,8 @@ class SavedConstraints(PlanConstraints):
     Plans saved before #89 have no made_by: they were all made by the AI."""
     difficulty: Difficulty = "normal"
     made_by: Literal["ai", "code"] = "ai"
+    # the request asked for problems from a live contest: the plan says why not (#120)
+    asked_running_contest: bool = False
 
 
 class PlanStore(ABC):
@@ -155,6 +157,7 @@ class ToolContext:
     # tries a tag needed to be "measured" for the week: measured_floor(problems tried) (#86)
     week_floor: int = MIN_ATTEMPTS
     made_by: Literal["ai", "code"] = "ai"      # "code" = a code-only plan (#89); save_plan stores it
+    asked_running_contest: bool = False        # from the request (#120); save_plan stores it
     # Loaded on first use, then reused for the rest of the run (#50). Nothing in a run
     # changes them: the sync happens before it, and save_plan writes only to plans.
     _problems: list[ProblemRow] | None = field(default=None, repr=False)
@@ -657,6 +660,17 @@ def saved_items(items: list[PlanItem], offered: dict[str, Offer],
     return sorted(out, key=lambda s: s.gap)
 
 
+RUNNING_CONTEST_NOTE = ("You asked for a contest that is still running. Help during a live "
+                        "contest would be unfair to everyone in it, so these problems come "
+                        "from finished ones.")
+
+
+def plan_note(constraints: SavedConstraints) -> str | None:
+    """Why the plan isn't what was asked for, in one code-written line, or None (#120).
+    Separate from plan_summary: the web page shows the two in different places."""
+    return RUNNING_CONTEST_NOTE if constraints.asked_running_contest else None
+
+
 def plan_summary(constraints: SavedConstraints, items: list[SavedItem]) -> str:
     """The run's closing text, built from the saved plan: no table, no extra LLM call.
 
@@ -720,7 +734,8 @@ def save_plan(ctx: ToolContext, args: SavePlanInput) -> SavePlanOut:
                         + ". Fix them and call validate_plan again.")
     store = ctx.plan_store if ctx.plan_store is not None else DbPlanStore(ctx.session)
     saved = SavedConstraints(**constraints.model_dump(), difficulty=ctx.difficulty,
-                             made_by=ctx.made_by)
+                             made_by=ctx.made_by,
+                             asked_running_contest=ctx.asked_running_contest)
     plan_id = store.save(ctx.handle, saved, items)
     ctx.saved_plan_id = plan_id
     ctx.saved_plan = (saved, items)

@@ -441,6 +441,17 @@
             "title": "Made By",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "saved": {
             "title": "Saved",
             "type": "boolean"

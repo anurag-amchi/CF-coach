@@ -20,7 +20,8 @@ problems, and ratings CF adds days after a contest. Without it, find_problems ne
 anything newer than the last refresh, and new problems stay unrated (never picked).
 
 Run it:  uv run python -m cf_coach.worker     (next to: uv run python -m cf_coach.api.app)
-Design reasons: docs/decisions.md #68 (the queue), #69 (the daily refresh).
+Design reasons: docs/decisions.md #68 (the queue), #69 (the daily refresh),
+#90 + #119 (the weekly showcase plans and their retry).
 """
 
 import json
@@ -49,14 +50,19 @@ def problemset_refresh_due(r: redis.Redis, now: datetime) -> bool:
 
 
 SHOWCASE_DONE_S = 8 * 86400    # "this week's showcase refresh is queued": kept past the week
+SHOWCASE_RETRY_S = 86400       # after a failed one, try again tomorrow. Not in an hour like the
+                               # problemset: a run that fails halfway has spent tokens (#119)
+
+
+def showcase_key(now: datetime) -> str:
+    year, week, _ = now.isocalendar()
+    return f"showcase:refreshed:{year}-W{week:02d}"
 
 
 def showcase_due(r: redis.Redis, now: datetime) -> bool:
     """True once per ISO week (Monday to Sunday, UTC), for one worker only: the same SET NX
     trick as the daily problemset refresh. ~7k tokens per showcase handle (#90)."""
-    year, week, _ = now.isocalendar()
-    return bool(r.set(f"showcase:refreshed:{year}-W{week:02d}", "queued", nx=True,
-                      ex=SHOWCASE_DONE_S))
+    return bool(r.set(showcase_key(now), "queued", nx=True, ex=SHOWCASE_DONE_S))
 
 
 def enqueue(r: redis.Redis, kind: str, **args) -> None:
@@ -79,8 +85,7 @@ def dispatch(r: redis.Redis, job: dict) -> None:
     elif kind == "problemset":
         refresh_problemset(r)
     elif kind == "showcase":
-        from cf_coach.api.showcase import make_showcase
-        make_showcase(r, args["handle"])
+        refresh_showcase(r, args["handle"])
     else:
         log.error("unknown job kind %r: dropped", kind)
 
@@ -99,6 +104,22 @@ def refresh_problemset(r: redis.Redis) -> None:
         return
     r.set(refresh_key(now), "done", ex=REFRESH_DONE_S)
     log.info("problemset refreshed: %d problems in %.1f s", n, time.monotonic() - started)
+
+
+def refresh_showcase(r: redis.Redis, handle: str) -> None:
+    """One handle's weekly job. If it ends without a current plan, the week's key is
+    shortened to a day, so every handle is queued again tomorrow; the ones that worked are
+    kept (showcase.is_recent) and cost nothing."""
+    from cf_coach.api.showcase import make_showcase
+    try:
+        ok = make_showcase(r, handle)
+    except Exception:
+        log.exception("showcase %s failed", handle)
+        ok = False
+    if not ok:
+        log.warning("showcase %s: not refreshed; trying again in %d h", handle,
+                    SHOWCASE_RETRY_S // 3600)
+        r.set(showcase_key(datetime.now(timezone.utc)), "failed", ex=SHOWCASE_RETRY_S)
 
 
 def run_one(r: redis.Redis, wait_s: int = WAIT_S) -> str | None:

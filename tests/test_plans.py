@@ -289,6 +289,9 @@ def code_client(client, monkeypatch):
 def test_plan_out_says_who_made_the_plan():
     c, items = plans.read_plan(NEW, [item(2000, "B", 1400, 0)])
     assert plans.plan_out(1, "x", WHEN, c, items, {}, set()).made_by == "ai"   # old rows
+    assert plans.plan_out(1, "x", WHEN, c, items, {}, set()).note is None      # old rows (#120)
+    asked, _ = plans.read_plan({**NEW, "asked_running_contest": True}, [])
+    assert "still running" in plans.plan_out(1, "x", WHEN, asked, items, {}, set()).note
     c, items = plans.read_plan({**NEW, "made_by": "code"}, [item(2000, "B", 1400, 0)])
     assert plans.plan_out(1, "x", WHEN, c, items, {}, set()).made_by == "code"
 

@@ -498,6 +498,7 @@ function Heading({
         {plan.items.length} problems · {low === high ? low : `${low} → ${high}`} ·{" "}
         {plan.difficulty} difficulty · {kept}
       </p>
+      {plan.note && <p className="mt-3 max-w-prose text-sm text-ink">{plan.note}</p>}
     </div>
   );
 }

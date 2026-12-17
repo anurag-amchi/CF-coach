@@ -83,9 +83,11 @@ def is_recent(made_at: datetime | None, now: datetime) -> bool:
     return made_at is not None and now - made_at < KEEP_FOR
 
 
-def make_showcase(r, handle: str) -> None:
+def make_showcase(r, handle: str) -> bool:
     """Sync the handle, then a plain "plan my week" web run saved with ShowcasePlanStore and
-    logged with a web run id + owner "showcase" (so the replay can read its steps)."""
+    logged with a web run id + owner "showcase" (so the replay can read its steps).
+    True = the handle has a current plan (made now, or recent enough to keep); False = the
+    worker should try again tomorrow."""
     from cf_coach.agent.llm import GroqLLM
     from cf_coach.agent.loop import MAX_RUN_TOKENS, run_agent, save_run
     from cf_coach.agent.request import DEFAULT_COUNT
@@ -99,18 +101,18 @@ def make_showcase(r, handle: str) -> None:
         current = session.scalar(showcase_query(handle))
         if is_recent(current.created_at if current else None, datetime.now(timezone.utc)):
             log.info("showcase %s: made %s, kept", handle, current.created_at)
-            return
+            return True
         # Visitors' runs come first: no showcase run when the site can't afford one; the
-        # old plan stays, and the next week's job tries again (#105 minor).
+        # old plan stays, and the worker tries again tomorrow (#105 minor, #119).
         if not budget.site_has_room(budget.tokens_used_today(session, datetime.now(timezone.utc))):
             log.warning("showcase %s: not enough of today's budget left, kept", handle)
-            return
+            return False
     sync_steps(handle)
     with Session(get_engine()) as session:
         user = find_user(session, handle)
         if user is None:
             log.error("showcase %s: not synced", handle)
-            return
+            return False
         ctx = ToolContext(user.handle, session, datetime.now(timezone.utc),
                           running_contests=running_contests_cached(r),
                           plan_store=ShowcasePlanStore(session), count=DEFAULT_COUNT)
@@ -119,6 +121,7 @@ def make_showcase(r, handle: str) -> None:
                  owner=SHOWCASE_OWNER, kind="plan")
         log.info("showcase %s: %s, plan %s, %d tokens", user.handle, result.outcome,
                  result.plan_id, result.input_tokens + result.output_tokens)
+        return result.plan_id is not None
 
 
 # ---------- reading ----------

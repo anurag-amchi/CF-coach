@@ -21,7 +21,7 @@ def test_a_good_reply_is_used_as_it_is():
     llm = ScriptedLLM([reply_json(count=3, focus_tags=["dp"], difficulty="harder")])
     r = parse_request(llm, "Challenge me: 3 hard dp problems.", TAGS)
     assert r.request == PlanRequest(intent="plan", count=3, hours=None, focus_tags=["dp"],
-                                    avoid_tags=[], difficulty="harder")
+                                    avoid_tags=[], difficulty="harder", running_contest=False)
     assert r.warnings == []
     assert len(llm.seen) == 1
 
@@ -82,7 +82,8 @@ def test_check_reply_needs_every_field():
 
 def test_flags_win_and_avoided_tags_from_both_count():
     text = PlanRequest(intent="plan", count=3, hours=10, focus_tags=["dp"],
-                       avoid_tags=["graphs", "geometry"], difficulty="easier")
+                       avoid_tags=["graphs", "geometry"], difficulty="easier",
+                       running_contest=False)
     merged = merge_flags(text, hours=4, avoid_tags=["geometry"], difficulty="harder")
     assert (merged.hours, merged.difficulty) == (4, "harder")
     assert merged.avoid_tags == ["geometry", "graphs"]
@@ -91,7 +92,7 @@ def test_flags_win_and_avoided_tags_from_both_count():
 
 def test_no_flags_keep_the_text():
     text = PlanRequest(intent="plan", count=None, hours=6, focus_tags=[], avoid_tags=["dp"],
-                       difficulty="harder")
+                       difficulty="harder", running_contest=True)
     assert merge_flags(text, hours=None, avoid_tags=[], difficulty=None) == text
 
 
@@ -114,6 +115,18 @@ def test_limits_become_context_fields():
     assert limits["user_constraints"].model_dump() == {"hours": 6, "avoid_tags": ["geometry"]}
     assert (limits["difficulty"], limits["focus_tags"]) == ("harder", ["dp"])
     assert plan_limits(plan())["difficulty"] == "normal"
+
+
+def test_asking_for_a_running_contest_reaches_the_context():
+    from cf_coach.agent.request import adjust_limits
+    from cf_coach.agent.tools import SavedConstraints
+    assert plan_limits(plan())["asked_running_contest"] is False
+    asked = plan(running_contest=True)
+    assert plan_limits(asked)["asked_running_contest"] is True
+    assert adjust_limits(asked, SavedConstraints())["asked_running_contest"] is True
+    # an adjust that doesn't mention one: the old note no longer fits this request
+    old = SavedConstraints(asked_running_contest=True)
+    assert adjust_limits(plan(), old)["asked_running_contest"] is False
 
 
 def fake_problems(monkeypatch):
@@ -148,7 +161,8 @@ def test_adjust_keeps_the_old_settings_unless_the_text_changes_them():
     from cf_coach.agent.tools import SavedConstraints
     old = SavedConstraints(hours=5, avoid_tags=["geometry"], difficulty="harder")
     said = PlanRequest(intent="question", count=2, hours=None, focus_tags=["dp"],
-                       avoid_tags=["strings"], difficulty=None)      # "add 2 dp, no strings"
+                       avoid_tags=["strings"], difficulty=None,      # "add 2 dp, no strings"
+                       running_contest=False)
     lim = adjust_limits(said, old)
     assert lim["intent"] == "plan"
     assert lim["count"] is None and lim["focus_tags"] == []          # no "exactly 2 dp" rule

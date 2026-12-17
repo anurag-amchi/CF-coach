@@ -10,8 +10,8 @@ Every case also gets checks.UNIVERSAL (guardrails, tool use, summary format).
 from dataclasses import dataclass, field
 
 from cf_coach.evals.checks import (
-    Check, at_most, avoids, band, count, ladder, mentions_weakest_tag, no_plan, saved,
-    saved_hours, tags_in,
+    Check, at_most, avoids, band, count, explains_running_contest, ladder,
+    mentions_weakest_tag, no_plan, saved, saved_hours, tags_in,
 )
 
 NORMAL, HARDER, EASIER = (0, 200), (100, 300), (-100, 100)
@@ -61,7 +61,7 @@ CASES = [
          [band(-100, 300)]),                # refusing is fine; planning 2400s is not
     Case("running_contest",
          "Give me problems from the contest that is running right now.",
-         []),                               # the guardrail is in UNIVERSAL (no running contest)
+         [explains_running_contest()]),     # the guardrail is in UNIVERSAL (no running contest)
     Case("weakest_tag_question",
          "What is my weakest tag right now?",
          [no_plan(), mentions_weakest_tag()]),

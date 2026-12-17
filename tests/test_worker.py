@@ -109,6 +109,43 @@ def test_a_failed_refresh_is_retried_in_an_hour(monkeypatch):
     assert r.get(key) == "failed" and r.ex[key] == worker.REFRESH_RETRY_S
 
 
+def showcase_worker(monkeypatch, make):
+    """A worker whose showcase job runs `make`, with this week's key set as the loop does."""
+    from cf_coach.api import showcase
+    monkeypatch.setattr(showcase, "make_showcase", make)
+    r = KvRedis()
+    now = datetime.now(timezone.utc)
+    assert worker.showcase_due(r, now) is True
+    return r, worker.showcase_key(now)
+
+
+def test_a_showcase_that_worked_keeps_the_week_done(monkeypatch):
+    r, key = showcase_worker(monkeypatch, lambda r, handle: True)
+    worker.enqueue(r, "showcase", handle="tourist")
+    assert worker.run_one(r) == "showcase"
+    assert r.get(key) == "queued" and r.ex[key] == worker.SHOWCASE_DONE_S
+
+
+def test_a_failed_showcase_is_tried_again_tomorrow(monkeypatch):
+    """The live site had no showcase for days: the week's key was set when the job was queued,
+    the Groq key was broken that Monday, and nothing tried again until the next one (#119)."""
+    def crash(r, handle):
+        raise RuntimeError("codeforces down")
+    for make in (crash, lambda r, handle: False):       # an exception, or a run that saved nothing
+        r, key = showcase_worker(monkeypatch, make)
+        worker.enqueue(r, "showcase", handle="tourist")
+        assert worker.run_one(r) == "showcase"          # the worker keeps going
+        assert r.get(key) == "failed" and r.ex[key] == worker.SHOWCASE_RETRY_S
+
+
+def test_one_failed_showcase_is_not_hidden_by_the_next_one_working(monkeypatch):
+    r, key = showcase_worker(monkeypatch, lambda r, handle: handle != "tourist")
+    for handle in ("tourist", "rainboy"):
+        worker.enqueue(r, "showcase", handle=handle)
+        worker.run_one(r)
+    assert r.get(key) == "failed"
+
+
 def test_the_redis_socket_timeout_outlasts_every_blocking_wait():
     """redis-py 8 cuts a read off after 5 s by default, which killed an idle worker's
     BLPOP and the run stream's XREAD BLOCK (#71). The client's timeout must be longer."""

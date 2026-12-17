@@ -377,6 +377,23 @@ def test_save_writes_exactly_the_plan_that_was_approved(monkeypatch):
     assert [(i.id, i.reason) for i in store.plans[out.plan_id][1]] == [("2000A", "why 2000A")]
 
 
+def test_a_plan_says_why_when_a_running_contest_was_asked_for(monkeypatch):
+    """The plan came out right but silent: the user asked for the running contest and got a
+    normal week with no word about why (#110, #120). Code writes the sentence."""
+    running = fake_plan_data(monkeypatch)
+    store = MemoryPlanStore()
+    ctx = ToolContext("me", session=None, now=TODAY, running_contests=running,
+                      plan_store=store, offered=offered_as_dp(plan_setup()[0]),
+                      asked_running_contest=True)
+    validate_plan(ctx, ValidatePlanInput(items=[item("2000A")]))
+    out = save_plan(ctx, SavePlanInput())
+    constraints, items = store.plans[out.plan_id]
+    assert constraints.asked_running_contest is True
+    assert tools.plan_note(constraints) == tools.RUNNING_CONTEST_NOTE
+    assert tools.plan_note(SavedConstraints()) is None            # nobody asked: no note
+    assert "running" not in plan_summary(constraints, items)      # the page shows it once
+
+
 def test_save_only_once_per_run():
     ctx = ToolContext("me", session=None, now=TODAY, saved_plan_id=7)
     with pytest.raises(ToolError, match="already saved in this run"):
@@ -460,7 +477,8 @@ def test_save_stores_the_enforced_constraints_and_the_worked_out_items(monkeypat
     out = save_plan(ctx, SavePlanInput())
     assert out.plan_id == 42 and ctx.saved_plan_id == 42
     assert session.added[0].constraints == {"hours": 4, "avoid_tags": ["geometry"],
-                                            "difficulty": "normal", "made_by": "ai"}
+                                            "difficulty": "normal", "made_by": "ai",
+                                            "asked_running_contest": False}
     # the JSON the plans row gets: the code's id spelling, tag, rating, gap and facts;
     # the model's reason
     assert session.added[0].items == [

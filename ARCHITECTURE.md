@@ -458,7 +458,6 @@ also gave up after 5 seconds by default. The two raced, so an idle worker could 
   writes the text. Plans are checked; answers are not.
 - **Skill estimates start from today's rating**, not the rating at the time, so a long history is
   replayed from a slightly wrong starting point.
-- **Asking for problems from a running contest** gives a normal week without saying why.
 - **Rejected model calls aren't counted in the budget**, because the provider returns no usage for
   them.
 - **At the 800 floor, "easier" has no lower level to go to.**

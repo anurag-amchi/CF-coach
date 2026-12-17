@@ -194,6 +194,7 @@ class PlanOut(Out):
     saved: bool                    # False = a guest plan, gone at expires_at
     expires_at: datetime | None
     made_by: Literal["ai", "code"] = "ai"   # code = made without the AI (budget out, #89)
+    note: str | None = None        # why the plan isn't what was asked for, written by code (#120)
 
 
 class ItemActionIn(In):
