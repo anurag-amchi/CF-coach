@@ -1,0 +1,221 @@
+{
+ "label": "backtest",
+ "started": "2026-12-18T15:54:00.393638+00:00",
+ "commit": "cae94fd+dirty",
+ "settings": {
+  "zone": 400,
+  "test_share": 0.25,
+  "min_test_contests": 10,
+  "weak_tags": 3,
+  "start_rating": 1400
+ },
+ "summary": {
+  "handles": 8,
+  "problems": 866,
+  "weak_mean_residual": -0.3104,
+  "weak_problems": 131,
+  "strong_mean_residual": -0.2043,
+  "strong_problems": 646,
+  "all_mean_residual": -0.1968,
+  "random_mean_residual": -0.2105,
+  "random_5th_percentile": -0.2476,
+  "p_value": 0.0005,
+  "rounds": 2000,
+  "seed": 0
+ },
+ "gap_table": [
+  {
+   "gap": -400,
+   "weak_solved": 8,
+   "weak_total": 21,
+   "others_solved": 54,
+   "others_total": 83
+  },
+  {
+   "gap": -300,
+   "weak_solved": 6,
+   "weak_total": 16,
+   "others_solved": 69,
+   "others_total": 124
+  },
+  {
+   "gap": -200,
+   "weak_solved": 2,
+   "weak_total": 12,
+   "others_solved": 32,
+   "others_total": 75
+  },
+  {
+   "gap": -100,
+   "weak_solved": 12,
+   "weak_total": 40,
+   "others_solved": 63,
+   "others_total": 189
+  },
+  {
+   "gap": 0,
+   "weak_solved": 1,
+   "weak_total": 13,
+   "others_solved": 17,
+   "others_total": 70
+  },
+  {
+   "gap": 100,
+   "weak_solved": 1,
+   "weak_total": 10,
+   "others_solved": 8,
+   "others_total": 59
+  },
+  {
+   "gap": 200,
+   "weak_solved": 0,
+   "weak_total": 12,
+   "others_solved": 4,
+   "others_total": 68
+  },
+  {
+   "gap": 300,
+   "weak_solved": 0,
+   "weak_total": 7,
+   "others_solved": 7,
+   "others_total": 67
+  }
+ ],
+ "handles": [
+  {
+   "handle": "Dark__Seith",
+   "cut": "2025-11-10T15:13:16+00:00",
+   "contests": 75,
+   "test_contests": 18,
+   "overall": 2435,
+   "measured_tags": 20,
+   "weak_tags": [
+    "geometry",
+    "dsu",
+    "games"
+   ],
+   "problems": 39,
+   "solved": 20,
+   "weak_problems": 7
+  },
+  {
+   "handle": "Errichto",
+   "cut": "2019-09-18T16:06:11+00:00",
+   "contests": 146,
+   "test_contests": 36,
+   "overall": 2830,
+   "measured_tags": 25,
+   "weak_tags": [
+    "hashing",
+    "divide and conquer",
+    "games"
+   ],
+   "problems": 74,
+   "solved": 27,
+   "weak_problems": 9
+  },
+  {
+   "handle": "Hanoko1314",
+   "cut": "2026-06-07T14:48:07+00:00",
+   "contests": 95,
+   "test_contests": 23,
+   "overall": 2027,
+   "measured_tags": 19,
+   "weak_tags": [
+    "geometry",
+    "strings",
+    "two pointers"
+   ],
+   "problems": 41,
+   "solved": 3,
+   "weak_problems": 8
+  },
+  {
+   "handle": "Jimanbanashi",
+   "cut": "2023-07-11T14:41:33+00:00",
+   "contests": 518,
+   "test_contests": 129,
+   "overall": 2310,
+   "measured_tags": 25,
+   "weak_tags": [
+    "hashing",
+    "interactive",
+    "divide and conquer"
+   ],
+   "problems": 273,
+   "solved": 84,
+   "weak_problems": 49
+  },
+  {
+   "handle": "Tlatoani",
+   "cut": "2024-05-13T14:43:30+00:00",
+   "contests": 199,
+   "test_contests": 49,
+   "overall": 2836,
+   "measured_tags": 25,
+   "weak_tags": [
+    "hashing",
+    "geometry",
+    "games"
+   ],
+   "problems": 88,
+   "solved": 39,
+   "weak_problems": 8
+  },
+  {
+   "handle": "caustique",
+   "cut": "2022-04-13T11:54:21+00:00",
+   "contests": 217,
+   "test_contests": 54,
+   "overall": 2068,
+   "measured_tags": 21,
+   "weak_tags": [
+    "dsu",
+    "geometry",
+    "probabilities"
+   ],
+   "problems": 101,
+   "solved": 15,
+   "weak_problems": 13
+  },
+  {
+   "handle": "rainboy",
+   "cut": "2023-11-07T16:32:10+00:00",
+   "contests": 418,
+   "test_contests": 104,
+   "overall": 3500,
+   "measured_tags": 24,
+   "weak_tags": [
+    "hashing",
+    "interactive",
+    "probabilities"
+   ],
+   "problems": 101,
+   "solved": 37,
+   "weak_problems": 17
+  },
+  {
+   "handle": "tourist",
+   "cut": "2023-03-31T14:35:48+00:00",
+   "contests": 374,
+   "test_contests": 93,
+   "overall": 3535,
+   "measured_tags": 25,
+   "weak_tags": [
+    "interactive",
+    "hashing",
+    "shortest paths"
+   ],
+   "problems": 149,
+   "solved": 59,
+   "weak_problems": 20
+  }
+ ],
+ "skipped": {
+  "K_StA": "29 contests: fewer than 10 would be test contests",
+  "TitanCoder1258": "37 contests: fewer than 10 would be test contests",
+  "parvag34_": "24 contests: fewer than 10 would be test contests",
+  "rehuMachli": "1 contests: fewer than 10 would be test contests",
+  "toto_the_boss": "11 contests: fewer than 10 would be test contests"
+ }
+}
