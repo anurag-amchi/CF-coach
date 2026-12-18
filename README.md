@@ -112,7 +112,31 @@ cd frontend && npm test
 
 ```bash
 uv run python -m cf_coach.evals.run <codeforces handle>
+uv run python -m cf_coach.evals.tool_use <codeforces handle>   # ~110k tokens, 20 cases
+uv run python -m cf_coach.evals.backtest                       # no model, 0 tokens
 ```
+
+## Use it from an MCP client
+
+The same tools are available to any MCP client (Claude Desktop, Claude Code, an IDE) through
+a local stdio server. The client's model does the planning, and this project's code still checks
+every rule: problems only from what a tool returned, no running contests, the difficulty band,
+the week's rules, and nothing saved that `validate_plan` didn't approve.
+
+```json
+{
+  "mcpServers": {
+    "cf-coach": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/cf-coach", "python", "-m", "cf_coach.mcp_server"]
+    }
+  }
+}
+```
+
+It needs the same `.env` and the local Postgres + Redis as the CLI. Tools: `start_plan`
+(syncs the handle and fixes the plan's limits), `get_tag_profile`, `get_upsolve_backlog`,
+`find_problems`, `get_progress_since`, `validate_plan`, `save_plan`; each takes a `handle`.
 
 ## Where things are
 
@@ -124,6 +148,7 @@ src/cf_coach/
   api/         routes, guests, accounts, live run events, budgets
   evals/       cases, checks, runners
   worker.py    the job queue's consumer
+  mcp_server.py  the tools as an MCP server
 frontend/      the website
 migrations/    database migrations
 deploy/        server setup and Caddy config

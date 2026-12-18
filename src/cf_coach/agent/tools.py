@@ -103,7 +103,7 @@ class SavedConstraints(PlanConstraints):
     chose the problems: the AI, or code alone when the AI couldn't run (agent/code_plan.py).
     Plans saved before #89 have no made_by: they were all made by the AI."""
     difficulty: Difficulty = "normal"
-    made_by: Literal["ai", "code"] = "ai"
+    made_by: Literal["ai", "code", "mcp"] = "ai"   # mcp = an MCP client's model (#123)
     # the request asked for problems from a live contest: the plan says why not (#120)
     asked_running_contest: bool = False
 
@@ -156,13 +156,17 @@ class ToolContext:
     week_new: list[str] = field(default_factory=list)
     # tries a tag needed to be "measured" for the week: measured_floor(problems tried) (#86)
     week_floor: int = MIN_ATTEMPTS
-    made_by: Literal["ai", "code"] = "ai"      # "code" = a code-only plan (#89); save_plan stores it
+    made_by: Literal["ai", "code", "mcp"] = "ai"   # "code" = code-only plan (#89); "mcp" (#123)
     asked_running_contest: bool = False        # from the request (#120); save_plan stores it
+    # how many items must come from the upsolve backlog (the request, #124). None = no rule;
+    # when set, those items skip the focus / band / week rules and the week isn't picked
+    backlog_count: int | None = None
     # Loaded on first use, then reused for the rest of the run (#50). Nothing in a run
     # changes them: the sync happens before it, and save_plan writes only to plans.
     _problems: list[ProblemRow] | None = field(default=None, repr=False)
     _solved: set[tuple[int, str]] | None = field(default=None, repr=False)
     _profile: Profile | None = field(default=None, repr=False)
+    _backlog: list[BacklogItem] | None = field(default=None, repr=False)
 
     @property
     def validated_ok(self) -> bool:
@@ -195,6 +199,13 @@ class ToolContext:
         if self._profile is None:
             self._profile = build_profile(self.session, self.handle, self.now)
         return self._profile
+
+    def backlog(self) -> list[BacklogItem]:
+        """The upsolve backlog without special rounds (#57), newest first. Loaded once."""
+        if self._backlog is None:
+            self._backlog = [b for b in upsolve_backlog(load_rows(self.session, self.handle))
+                             if not is_special(b.tags)]
+        return self._backlog
 
     def offer(self, contest_id: int, idx: str, tag: str | None) -> None:
         """Remember a returned problem. A find_problems tag is never replaced by None:
@@ -230,8 +241,7 @@ def backlog_out(items: list[BacklogItem], limit: int) -> BacklogOut:
 
 
 def get_upsolve_backlog(ctx: ToolContext, args: GetUpsolveBacklogInput) -> BacklogOut:
-    items = [b for b in upsolve_backlog(load_rows(ctx.session, ctx.handle))
-             if not is_special(b.tags)]    # never recommended (#57)
+    items = ctx.backlog()
     for b in items[:args.limit]:           # only the ones the model is shown
         ctx.offer(b.contest_id, b.idx, None)
     return backlog_out(items, args.limit)
@@ -407,6 +417,13 @@ def plan_tag(offer: Offer, p: ProblemRow, profile: Profile, difficulty: Difficul
     return min(fits, key=lambda t: (tag_skill(profile, t), t)) if fits else None
 
 
+def backlog_tag(p: ProblemRow, profile: Profile) -> str | None:
+    """An asked-for backlog problem (#124): its weakest topic tag, at any level. Upsolving a
+    problem you failed is the point, so the band and the focus tags don't apply to it."""
+    tags = topic_tags(p.tags)
+    return min(tags, key=lambda t: (tag_skill(profile, t), t)) if tags else None
+
+
 # MIN_ATTEMPTS (5 tries = a "measured" tag) lives in analytics/selection.py, so the profile's
 # insight cards (analytics/insights.py) use the same rule; imported above, still exported here.
 
@@ -523,12 +540,16 @@ def plan_errors(items: list[PlanItem], constraints: PlanConstraints, offered: di
                 profile: Profile, running: set[int],
                 difficulty: Difficulty = "normal", count: int | None = None,
                 focus: list[str] = (), quota: dict[str, int] | None = None,
-                gaps: dict[str, list[int]] | None = None) -> list[str]:
+                gaps: dict[str, list[int]] | None = None, backlog: int | None = None,
+                backlog_size: int | None = None) -> list[str]:
     """Every rule the plan breaks, one line each. Empty list = the plan is valid.
 
     Deterministic: the same plan and data always give the same answer.
     quota (tag -> exact count) is the week's tags code picked (#43); it also acts as the
     focus for re-matching an item's tag. gaps (tag -> levels) is the week's ladder (#44).
+    backlog = how many items the user asked from the upsolve backlog (#124): items offered by
+    get_upsolve_backlog then skip the focus / band / week rules, and the plan must hold
+    exactly that many of them (fewer if the plan or the backlog, backlog_size, is smaller).
     """
     quota = quota or {}
     gaps = gaps or {}
@@ -553,6 +574,7 @@ def plan_errors(items: list[PlanItem], constraints: PlanConstraints, offered: di
     avoid = set(constraints.avoid_tags)
     seen = set()
     reasons: dict[str, int] = {}               # normalised reason -> the item that used it first
+    from_backlog: list[str] = []               # ids of asked-for backlog items (#124)
     for n, item in enumerate(items, start=1):
         pid = clean_id(item.id)
         where = f"item {n} ({pid})"
@@ -588,6 +610,11 @@ def plan_errors(items: list[PlanItem], constraints: PlanConstraints, offered: di
         if p.rating is None:
             errors.append(f"{where}: unrated, so it can't be matched to a skill band")
             continue
+        if backlog and offer.tag is None:      # asked-for upsolving: any topic, any level
+            if backlog_tag(p, profile) is None:
+                errors.append(f"{where}: has no topic tag")
+            from_backlog.append(pid)
+            continue
         tag = plan_tag(offer, p, profile, difficulty, match_focus)
         if tag is None and focus and not set(focus) & set(p.tags):
             errors.append(f"{where}: has none of the tags the user asked for {list(focus)}")
@@ -604,6 +631,12 @@ def plan_errors(items: list[PlanItem], constraints: PlanConstraints, offered: di
         elif tag in quota:
             used.setdefault(tag, []).append(p.rating - round_skill(tag_skill(profile, tag)))
             used_ids.setdefault(tag, []).append(pid)
+    if backlog:
+        need = min(x for x in (backlog, want, backlog_size) if x is not None)
+        if len(from_backlog) != need:
+            which = f" ({', '.join(from_backlog)})" if from_backlog else ""
+            errors.append(f"the user asked for {need} problem(s) from the upsolve backlog "
+                          f"(get_upsolve_backlog); the plan has {len(from_backlog)}{which}")
     for tag, want in quota.items():
         have = used.get(tag, [])
         if len(have) != want:
@@ -640,7 +673,8 @@ def item_facts(tag: str, rating: int, profile: Profile, from_backlog: bool) -> s
 
 def saved_items(items: list[PlanItem], offered: dict[str, Offer],
                 problems: dict[tuple[int, str], ProblemRow], profile: Profile,
-                difficulty: Difficulty = "normal", focus: list[str] = ()) -> list[SavedItem]:
+                difficulty: Difficulty = "normal", focus: list[str] = (),
+                backlog: bool = False) -> list[SavedItem]:
     """What gets stored, easiest first. Only call on a plan with no errors.
 
     Sorted by gap (stable, so the model's order stays within a level): the saved plan is
@@ -650,7 +684,8 @@ def saved_items(items: list[PlanItem], offered: dict[str, Offer],
     for item in items:
         offer = offered[clean_id(item.id)]
         p = problems[(offer.contest_id, offer.idx)]
-        tag = plan_tag(offer, p, profile, difficulty, focus)
+        tag = (backlog_tag(p, profile) if backlog and offer.tag is None
+               else plan_tag(offer, p, profile, difficulty, focus))
         out.append(SavedItem(id=problem_id(offer.contest_id, offer.idx),
                              contest_id=offer.contest_id, idx=offer.idx, tag=tag,
                              rating=p.rating,
@@ -703,9 +738,11 @@ def check_plan(ctx: ToolContext, items: list[PlanItem],
     profile = ctx.profile()
     errors = plan_errors(items, constraints, ctx.offered, problems, ctx.solved(), profile,
                          ctx.get_running_contests(), ctx.difficulty, ctx.count, ctx.focus_tags,
-                         ctx.tag_quota, ctx.tag_gaps)
+                         ctx.tag_quota, ctx.tag_gaps, ctx.backlog_count,
+                         len(ctx.backlog()) if ctx.backlog_count else None)
     return errors, [] if errors else saved_items(items, ctx.offered, problems, profile,
-                                                 ctx.difficulty, ctx.plan_focus())
+                                                 ctx.difficulty, ctx.plan_focus(),
+                                                 bool(ctx.backlog_count))
 
 
 def validate_plan(ctx: ToolContext, args: ValidatePlanInput) -> ValidationOut:

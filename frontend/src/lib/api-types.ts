@@ -523,7 +523,7 @@ export interface components {
              * @default ai
              * @enum {string}
              */
-            made_by: "ai" | "code";
+            made_by: "ai" | "code" | "mcp";
             /** Note */
             note?: string | null;
             /** Saved */

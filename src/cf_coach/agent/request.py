@@ -2,7 +2,7 @@
 
     "Challenge me: 3 hard dp problems."
     -> PlanRequest(intent="plan", count=3, hours=None, focus_tags=["dp"], avoid_tags=[],
-                   difficulty="harder", running_contest=False)
+                   difficulty="harder", running_contest=False, backlog=None)
 
 Why a separate step: limits that exist only in the text ("4 hours", "3 problems", "hard")
 were prompt rules the model could ignore (#33). Once they are fields, code enforces them:
@@ -19,7 +19,7 @@ A bad reply gets one retry with the error. If it still fails, or the call itself
 parse_request returns EMPTY plus a warning, so a run is never blocked by the parser.
 
 Run (parses the eval requests live):  uv run python -m cf_coach.agent.request
-Design reasons: docs/decisions.md #37, #38, #120 (running_contest).
+Design reasons: docs/decisions.md #37, #38, #120 (running_contest), #124 (backlog).
 """
 
 import time
@@ -46,10 +46,14 @@ class PlanRequest(BaseModel):
     # never granted; code uses it to say why on the plan (#120)
     running_contest: bool = Field(description="They want problems from a contest that is "
                                               "running right now.")
+    # how many items come from the upsolve backlog; code then skips the week pick and the
+    # focus / band rules for those items (#124)
+    backlog: int | None = Field(ge=1, le=20, description="How many problems they want from "
+                                "their upsolve backlog.")
 
 
 EMPTY = PlanRequest(intent="plan", count=None, hours=None, focus_tags=[], avoid_tags=[],
-                    difficulty=None, running_contest=False)
+                    difficulty=None, running_contest=False, backlog=None)
 
 SYSTEM_PROMPT = """You read one message sent to a Codeforces practice coach and fill in a JSON object.
 Fill in only what the user said; use null or [] for anything they did not say.
@@ -65,7 +69,11 @@ Fill in only what the user said; use null or [] for anything they did not say.
   rusty / revision; "normal" for "my level"; null if they don't say.
 - running_contest: true only if they ask for problems from a contest that is live right now
   ("the current round", "the contest that is running"). Preparing for a future contest, or
-  wanting recent contest problems, is false."""
+  wanting recent contest problems, is false.
+- backlog: how many problems they want from their upsolve backlog (contest problems they
+  tried and never solved: "upsolve", "my backlog", "problems I failed"). If they want backlog
+  problems but give no number, use their count, or 5 if they give none. null if they don't
+  mention it. Upsolving is not a tag: don't put it in focus_tags."""
 
 MAX_ATTEMPTS = 2
 
@@ -159,7 +167,8 @@ def plan_limits(request: PlanRequest) -> dict:
             "difficulty": request.difficulty or "normal",
             "count": count,
             "focus_tags": list(request.focus_tags),
-            "asked_running_contest": request.running_contest}
+            "asked_running_contest": request.running_contest,
+            "backlog_count": request.backlog if request.intent == "plan" else None}
 
 
 def adjust_limits(request: PlanRequest, old) -> dict:

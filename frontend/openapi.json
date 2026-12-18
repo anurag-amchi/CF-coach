@@ -436,7 +436,8 @@
             "default": "ai",
             "enum": [
               "ai",
-              "code"
+              "code",
+              "mcp"
             ],
             "title": "Made By",
             "type": "string"

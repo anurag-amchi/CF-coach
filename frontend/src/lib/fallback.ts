@@ -40,10 +40,10 @@ export function fallbackReason(kind: RunKind, gotPlan: boolean, end: RunEnd): st
  * is told so (#105 minor).
  */
 export function replaceWarning(
-  slot: { handle: string; made_by: "ai" | "code" } | null,
+  slot: { handle: string; made_by: "ai" | "code" | "mcp" } | null,
   signedIn: boolean,
 ): string | null {
-  if (slot === null || slot.made_by !== "ai") return null;
+  if (slot === null || slot.made_by === "code") return null;   // "mcp" = an AI plan too (#123)
   return signedIn
     ? `This replaces your current plan for ${slot.handle}. It stays in your plan history.`
     : `This replaces your plan for ${slot.handle}.`;

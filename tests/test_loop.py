@@ -415,3 +415,25 @@ def test_a_run_stops_before_the_call_that_would_pass_its_token_ceiling():
                        max_tokens=20_000)
     assert result.outcome == "budget"
     assert result.steps == 2 and result.input_tokens + result.output_tokens == 20_000
+
+
+# ---------- asked-for backlog problems: no week pick, the model is told (decision #124) ----------
+
+def test_a_backlog_request_gets_no_week_tags_and_is_told_where_to_look():
+    llm = ScriptedLLM([scripted_reply("ok")])
+    ctx = week_ctx(count=5)
+    ctx.backlog_count = 5
+    tools = {**FAKE_TOOLS, "get_tag_profile": week_profile, "find_problems": search_returning(3)}
+    result = run_agent(llm, ctx, "clear my backlog", tools=tools)
+    assert ctx.tag_quota == {}                                  # no week: it would leave no room
+    assert "5 of them from the user's upsolve backlog (call get_upsolve_backlog; any topic " \
+           "and level)" in result.messages[1]["content"]
+
+
+def test_backlog_with_focus_tags_says_the_rest_must_practise_them():
+    from cf_coach.agent.loop import user_message
+    from cf_coach.agent.schemas import PlanConstraints
+    text = user_message("upsolve 2 + 2 dp", PlanConstraints(), count=4, focus_tags=["dp"],
+                        backlog=2)
+    assert "2 of them from the user's upsolve backlog (call get_upsolve_backlog; any topic and " \
+           "level), the rest must practise the focus tags; focus tags: dp" in text

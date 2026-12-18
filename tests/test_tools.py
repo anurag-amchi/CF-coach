@@ -772,3 +772,72 @@ def test_focus_re_matches_a_problem_to_the_asked_tag():
     profile = Profile(1400, {"dp": 1400.0, "dfs and similar": 1400.0})
     assert plan_tag(Offer(2300, "A", "dfs and similar"), p, profile, "normal", ["dp"]) == "dp"
     assert plan_tag(Offer(2300, "A", "dfs and similar"), p, profile, "normal") == "dfs and similar"
+
+
+# ---------- asked-for backlog problems (decision #124) ----------
+
+UPSOLVE = {
+    (2300, "A"): ProblemRow(2300, "A", "easy greedy", 1100, ("greedy",)),     # below every band
+    (2300, "B"): ProblemRow(2300, "B", "math", 1900, ("math", "dp")),         # above every band
+    (2300, "C"): ProblemRow(2300, "C", "no topic", 1500, ("*special",)),
+    (2300, "D"): ProblemRow(2300, "D", "geometry", 1400, ("geometry",)),
+    (2300, "E"): ProblemRow(2300, "E", "no tags at all", 1400, ()),
+    (2000, "A"): ProblemRow(2000, "A", "dp from find_problems", 1600, ("dp",)),
+    (2000, "M"): ProblemRow(2000, "M", "math from find_problems", 1500, ("math",)),
+}
+UPSOLVE_OFFERS = {
+    "2300A": Offer(2300, "A", None), "2300B": Offer(2300, "B", None),
+    "2300C": Offer(2300, "C", None), "2300D": Offer(2300, "D", None),
+    "2300E": Offer(2300, "E", None),
+    "2000A": Offer(2000, "A", "dp"), "2000M": Offer(2000, "M", "math"),
+}
+UPSOLVE_PROFILE = Profile(1400, {"dp": 1400.0, "greedy": 1300.0, "math": 1500.0})
+
+
+def upsolve_errors(ids, backlog, count=None, focus=(), size=None, constraints=None):
+    return plan_errors([item(i) for i in ids], constraints or PlanConstraints(), UPSOLVE_OFFERS,
+                       UPSOLVE, set(), UPSOLVE_PROFILE, set(), count=count, focus=list(focus),
+                       backlog=backlog, backlog_size=size)
+
+
+def test_asked_backlog_items_skip_the_band_and_the_focus_tags():
+    assert upsolve_errors(["2300A", "2300B", "2000A"], backlog=2, count=3, focus=["dp"]) == []
+
+
+def test_the_rest_must_still_practise_the_focus_tags():
+    assert upsolve_errors(["2300A", "2300B", "2000M"], backlog=2, count=3, focus=["dp"]) == [
+        "item 3 (2000M): has none of the tags the user asked for ['dp']"]
+
+
+def test_the_plan_must_hold_the_asked_number_of_backlog_items():
+    assert upsolve_errors(["2300A", "2000A", "2000M"], backlog=2, count=3) == [
+        "the user asked for 2 problem(s) from the upsolve backlog (get_upsolve_backlog); "
+        "the plan has 1 (2300A)"]
+    assert upsolve_errors(["2300A", "2300B", "2300D"], backlog=2, count=3) == [
+        "the user asked for 2 problem(s) from the upsolve backlog (get_upsolve_backlog); "
+        "the plan has 3 (2300A, 2300B, 2300D)"]
+
+
+def test_the_asked_number_is_capped_by_the_plan_and_the_backlog():
+    assert upsolve_errors(["2300A", "2300B"], backlog=5, count=2) == []           # plan of 2
+    assert upsolve_errors(["2300A", "2000A"], backlog=5, size=1) == []            # 1 in backlog
+
+
+def test_backlog_items_still_obey_avoided_tags_and_need_a_topic():
+    errs = upsolve_errors(["2300D", "2300C", "2300E"], backlog=2,
+                          constraints=PlanConstraints(avoid_tags=["geometry"]))
+    assert errs == ["item 1 (2300D): has avoided tag(s) ['geometry']",
+                    "item 2 (2300C): from a special round (*special); never plan these",
+                    "item 3 (2300E): has no topic tag"]       # D and E: 2 backlog items
+
+
+def test_without_the_request_a_backlog_item_still_needs_the_band():
+    errs = upsolve_errors(["2300A"], backlog=None)
+    assert errs == ["item 1 (2300A): rating 1100 is outside the normal band of every one of "
+                    "its tags ['greedy']"]
+
+
+def test_a_saved_backlog_item_practises_its_weakest_topic_at_any_level():
+    [b] = saved_items([item("2300B")], UPSOLVE_OFFERS, UPSOLVE, UPSOLVE_PROFILE, backlog=True)
+    assert (b.tag, b.rating, b.gap) == ("dp", 1900, 500)                   # dp 1400 < math 1500
+    assert b.facts.endswith("· in your upsolve backlog")

@@ -21,7 +21,8 @@ def test_a_good_reply_is_used_as_it_is():
     llm = ScriptedLLM([reply_json(count=3, focus_tags=["dp"], difficulty="harder")])
     r = parse_request(llm, "Challenge me: 3 hard dp problems.", TAGS)
     assert r.request == PlanRequest(intent="plan", count=3, hours=None, focus_tags=["dp"],
-                                    avoid_tags=[], difficulty="harder", running_contest=False)
+                                    avoid_tags=[], difficulty="harder", running_contest=False,
+                                    backlog=None)
     assert r.warnings == []
     assert len(llm.seen) == 1
 
@@ -83,7 +84,7 @@ def test_check_reply_needs_every_field():
 def test_flags_win_and_avoided_tags_from_both_count():
     text = PlanRequest(intent="plan", count=3, hours=10, focus_tags=["dp"],
                        avoid_tags=["graphs", "geometry"], difficulty="easier",
-                       running_contest=False)
+                       running_contest=False, backlog=None)
     merged = merge_flags(text, hours=4, avoid_tags=["geometry"], difficulty="harder")
     assert (merged.hours, merged.difficulty) == (4, "harder")
     assert merged.avoid_tags == ["geometry", "graphs"]
@@ -92,7 +93,7 @@ def test_flags_win_and_avoided_tags_from_both_count():
 
 def test_no_flags_keep_the_text():
     text = PlanRequest(intent="plan", count=None, hours=6, focus_tags=[], avoid_tags=["dp"],
-                       difficulty="harder", running_contest=True)
+                       difficulty="harder", running_contest=True, backlog=None)
     assert merge_flags(text, hours=None, avoid_tags=[], difficulty=None) == text
 
 
@@ -162,7 +163,7 @@ def test_adjust_keeps_the_old_settings_unless_the_text_changes_them():
     old = SavedConstraints(hours=5, avoid_tags=["geometry"], difficulty="harder")
     said = PlanRequest(intent="question", count=2, hours=None, focus_tags=["dp"],
                        avoid_tags=["strings"], difficulty=None,      # "add 2 dp, no strings"
-                       running_contest=False)
+                       running_contest=False, backlog=None)
     lim = adjust_limits(said, old)
     assert lim["intent"] == "plan"
     assert lim["count"] is None and lim["focus_tags"] == []          # no "exactly 2 dp" rule
@@ -171,3 +172,27 @@ def test_adjust_keeps_the_old_settings_unless_the_text_changes_them():
     easier = said.model_copy(update={"difficulty": "easier", "hours": 3})
     lim = adjust_limits(easier, old)
     assert lim["difficulty"] == "easier" and lim["user_constraints"].hours == 3
+
+
+# ---------- backlog (decision #124) ----------
+
+def test_backlog_is_a_field_the_parser_fills_and_empty_leaves_out():
+    assert EMPTY.backlog is None
+    assert "backlog" in PlanRequest.model_json_schema()["required"]       # strict mode
+    llm = ScriptedLLM([reply_json(count=4, focus_tags=["dp"], backlog=2)])
+    r = parse_request(llm, "Upsolve 2 from my backlog and add 2 new dp problems.", TAGS)
+    assert (r.request.backlog, r.request.focus_tags, r.request.count) == (2, ["dp"], 4)
+
+
+def test_plan_limits_pass_backlog_on_for_plans_only():
+    from cf_coach.agent.request import plan_limits
+    asked = EMPTY.model_copy(update={"backlog": 3})
+    assert plan_limits(asked)["backlog_count"] == 3
+    assert plan_limits(asked.model_copy(update={"intent": "question"}))["backlog_count"] is None
+    assert plan_limits(EMPTY)["backlog_count"] is None
+
+
+def test_a_backlog_of_zero_is_not_valid():
+    import pytest
+    with pytest.raises(ValueError):
+        PlanRequest.model_validate(EMPTY.model_dump() | {"backlog": 0})

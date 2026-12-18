@@ -12,6 +12,7 @@ dependencies = [
     "fastapi>=0.162.0",
     "firebase-admin>=7.7.0",
     "httpx>=0.28.1",
+    "mcp>=2.3,<3",
     "openai>=3.29.0",
     "pg8000>=1.31.5",
     "pydantic>=2.14.1",

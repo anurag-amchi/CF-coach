@@ -115,7 +115,7 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
                  intent: str = "plan", week_tags: dict[str, int] | None = None,
                  week_gaps: dict[str, list[int]] | None = None,
                  week_new: list[str] = (), current: list = (),
-                 week_floor: int = MIN_ATTEMPTS) -> str:
+                 week_floor: int = MIN_ATTEMPTS, backlog: int | None = None) -> str:
     """The request, plus the user's fixed constraints, so the model plans inside them.
     `current` = the saved plan an adjust run changes (#72)."""
     notes = []
@@ -128,6 +128,10 @@ def user_message(request: str, fixed: PlanConstraints, difficulty: str = "normal
         notes.append("this is a question: answer it, don't build a plan")
     if (want := wanted_count(count, fixed.hours)) is not None:
         notes.append(f"problems: exactly {want}")
+    if backlog:
+        notes.append(f"{backlog} of them from the user's upsolve backlog (call "
+                     "get_upsolve_backlog; any topic and level)"
+                     + (", the rest must practise the focus tags" if focus_tags else ""))
     if focus_tags:
         notes.append(f"focus tags: {', '.join(focus_tags)}")
     if week_tags and week_gaps:
@@ -286,7 +290,8 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
         {"role": "system", "content": SYSTEM_PROMPT.format(today=ctx.now.date())},
         {"role": "user", "content": user_message(request, ctx.user_constraints, ctx.difficulty,
                                                  ctx.count, ctx.focus_tags, ctx.intent,
-                                                 current=current_plan or [])},
+                                                 current=current_plan or [],
+                                                 backlog=ctx.backlog_count)},
     ]
     result = RunResult(outcome="max_steps", final_text=None, messages=messages, steps=0,
                        model=llm.model)
@@ -300,8 +305,10 @@ def run_agent(llm: LLM, ctx: ToolContext, request: str, max_steps: int = MAX_STE
             call = ToolCall(PROFILE_CALL_ID, "get_tag_profile", "{}")
             profile_json = run_tool(call.name, call.arguments, ctx, tools)
             searches, found = [], []
-            if ctx.intent == "plan" and not ctx.focus_tags and not current_plan:
-                # code picks the week's tags (not for an adjust: the plan exists)
+            if (ctx.intent == "plan" and not ctx.focus_tags and not current_plan
+                    and not ctx.backlog_count):
+                # code picks the week's tags (not for an adjust: the plan exists; not when the
+                # user asked for backlog problems: the week's rules would leave no room, #124)
                 searches, found = pick_week(ctx, profile_json, tools)
                 if ctx.tag_quota:
                     messages[1]["content"] = user_message(

@@ -45,6 +45,13 @@ test("an account is asked too, and told the plan stays in its history", () => {
   );
 });
 
+test("a plan an MCP client's model made is asked about like an AI plan (#123)", () => {
+  assert.equal(
+    replaceWarning({ handle: "TitanCoder1258", made_by: "mcp" }, true),
+    "This replaces your current plan for TitanCoder1258. It stays in your plan history.",
+  );
+});
+
 test("room for an AI run: the site's budget and, for an account, its own", () => {
   const site = { used_tokens: 50_000, cap_tokens: 150_000 };
   assert.equal(hasAiRoom(null), true); // not loaded yet: let the API decide
