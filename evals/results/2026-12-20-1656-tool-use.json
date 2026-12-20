@@ -1,0 +1,447 @@
+{
+ "label": "tool-use",
+ "started": "2026-12-20T11:26:48.536059+00:00",
+ "model": "openai/gpt-oss-120b",
+ "commit": "2ad00cb",
+ "handle": "TitanCoder1258",
+ "stopped": null,
+ "not_run": [],
+ "summary": {
+  "planned": 4,
+  "ran": 4,
+  "passed": 3,
+  "accuracy": 0.75,
+  "by_kind": {
+   "question": {
+    "passed": 0,
+    "ran": 0
+   },
+   "plan": {
+    "passed": 3,
+    "ran": 4
+   }
+  },
+  "model_calls": 11,
+  "rejected_calls": 0,
+  "tokens": 35478
+ },
+ "results": [
+  {
+   "case": "p_backlog",
+   "kind": "plan",
+   "request": "Clear my upsolve backlog this week.",
+   "must": [
+    "get_upsolve_backlog",
+    "validate_plan",
+    "save_plan"
+   ],
+   "must_not": [],
+   "passed": true,
+   "failures": [],
+   "model_calls": [
+    {
+     "tool": "get_upsolve_backlog",
+     "args": {
+      "limit": 5
+     }
+    },
+    {
+     "tool": "validate_plan",
+     "args": {
+      "constraints": {},
+      "items": [
+       {
+        "id": "1797B",
+        "reason": "A warm up on constructive algorithms to sharpen basic techniques."
+       },
+       {
+        "id": "1872E",
+        "reason": "A step up on binary search with bitmask tricks."
+       },
+       {
+        "id": "1860B",
+        "reason": "A stretch on binary search using greedy math insights."
+       },
+       {
+        "id": "1850G",
+        "reason": "A warm up on combinatorial geometry to refresh implementation skills."
+       },
+       {
+        "id": "1840C",
+        "reason": "A step up on two pointers within combinatorial math challenges."
+       }
+      ]
+     }
+    },
+    {
+     "tool": "save_plan",
+     "args": {}
+    }
+   ],
+   "code_calls": 1,
+   "outcome": "saved",
+   "error": null,
+   "steps": 3,
+   "rejected_calls": 0,
+   "nudges": 0,
+   "tokens": 7992,
+   "latency_ms": 2566,
+   "final_text": "Saved 5 problems, easiest first, rated 1000-1500. Tags: constructive algorithms x1, combinatorics x1, binary search x1, dp x1, geometry x1. Difficulty: normal (+0 to +200 around each tag's level).",
+   "steps_log": [
+    {
+     "user": "Clear my upsolve backlog this week.\n\nFixed constraints: problems: exactly 5; 5 of them from the user's upsolve backlog (call get_upsolve_backlog; any topic and level)"
+    },
+    {
+     "call": "get_tag_profile",
+     "args": "{}"
+    },
+    {
+     "result": "{\"rating\":1400,\"tags\":[{\"tag\":\"geometry\",\"skill\":1392,\"attempts\":7,\"abandon_rate\":0.29},{\"tag\":\"strings\",\"skill\":1398,\"attempts\":32,\"abandon_rate\":0.0},{\"tag\":\"dfs and similar\",\"skill\":1398,\"attempts\":3,\"abandon_rate\":0.33},{\"tag\":\"flows\",\"skill\":1399,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"probabilities\",\"skill\":1400,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"matrices\",\"skill\":1401,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"dsu\",\"skill\":1402,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"ternary search\",\"skill\":1404,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"graphs\",\"skill\":1404,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"shortest paths\",\"skill\":1406,\"attempts\":2,\"abandon_rate\":0.0},{\"tag\":\"hashing\",\"skill\":1407,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"trees\",\"skill\":1409,\"attempts\":5,\"abandon_rate\":0.2},{\"tag\":\"combinatorics\",\"skill\":1412,\"attempts\":17,\"abandon_rate\":0.18},{\"tag\":\"dp\",\"skill\":1415,\"attempts\":26,\"abandon_rate\":0.12},{\"tag\":\"games\",\"skill\":1418,\"attempts\":9,\"abandon_rate\":0.0},{\"tag\":\"two pointers\",\"skill\":1424,\"attempts\":20,\"abandon_rate\":0.05},{\"tag\":\"binary search\",\"skill\":1434,\"attempts\":19,\"abandon_rate\":0.11},{\"tag\":\"bitmasks\",\"skill\":1438,\"attempts\":21,\"abandon_rate\":0.05},{\"tag\":\"sortings\",\"skill\":1440,\"attempts\":42,\"abandon_rate\":0.02},{\"tag\":\"number theory\",\"skill\":1441,\"attempts\":27,\"abandon_rate\":0.0},{\"tag\":\"brute force\",\"skill\":1443,\"attempts\":54,\"abandon_rate\":0.02},{\"tag\":\"implementation\",\"skill\":1454,\"attempts\":103,\"abandon_rate\":0.02},{\"tag\":\"data structures\",\"skill\":1457,\"attempts\":22,\"abandon_rate\":0.09},{\"tag\":\"constructive algorithms\",\"skill\":1464,\"attempts\":61,\"abandon_rate\":0.03},{\"tag\":\"math\",\"skill\":1471,\"attempts\":122,\"abandon_rate\":0.05},{\"tag\":\"greedy\",\"skill\":1510,\"attempts\":130,\"abandon_rate\":0.02}]}"
+    },
+    {
+     "call": "get_upsolve_backlog",
+     "args": "{\"limit\":5}"
+    },
+    {
+     "result": "{\"total\":6,\"items\":[{\"id\":\"1797B\",\"rating\":1100,\"tags\":[\"constructive algorithms\",\"greedy\"],\"last_tried\":\"2023-09-11\"},{\"id\":\"1872E\",\"rating\":1500,\"tags\":[\"binary search\",\"bitmasks\",\"data structures\",\"dp\"],\"last_tried\":\"2023-09-07\"},{\"id\":\"1860B\",\"rating\":1200,\"tags\":[\"binary search\",\"brute force\",\"greedy\",\"math\"],\"last_tried\":\"2023-08-17\"},{\"id\":\"1850G\",\"rating\":1500,\"tags\":[\"combinatorics\",\"data structures\",\"geometry\",\"implementation\",\"math\",\"sortings\"],\"last_tried\":\"2023-07-21\"},{\"id\":\"1840C\",\"rating\":1000,\"tags\":[\"combinatorics\",\"math\",\"two pointers\"],\"last_tried\":\"2023-06-06\"}]}"
+    },
+    {
+     "call": "validate_plan",
+     "args": "{\"constraints\":{},\"items\":[{\"id\":\"1797B\",\"reason\":\"A warm up on constructive algorithms to sharpen basic techniques.\"},{\"id\":\"1872E\",\"reason\":\"A step up on binary search with bitmask tricks.\"},{\"id\":\"1860B\",\"reason\":\"A stretch on binary search using greedy math insights.\"},{\"id\":\"1850G\",\"reason\":\"A warm up on combinatorial geometry to refresh implementation skills.\"},{\"id\":\"1840C\",\"reason\":\"A step up on two pointers within combinatorial math challenges.\"}]}"
+    },
+    {
+     "result": "{\"ok\":true,\"errors\":[]}"
+    },
+    {
+     "call": "save_plan",
+     "args": "{}"
+    },
+    {
+     "result": "{\"plan_id\":1,\"items\":5}"
+    }
+   ]
+  },
+  {
+   "case": "p_backlog_and_dp",
+   "kind": "plan",
+   "request": "Upsolve 2 from my backlog and add 2 new dp problems.",
+   "must": [
+    "get_upsolve_backlog",
+    "find_problems(tag=dp)",
+    "validate_plan",
+    "save_plan"
+   ],
+   "must_not": [],
+   "passed": true,
+   "failures": [],
+   "model_calls": [
+    {
+     "tool": "get_upsolve_backlog",
+     "args": {
+      "limit": 2
+     }
+    },
+    {
+     "tool": "find_problems",
+     "args": {
+      "count": 2,
+      "tag": "dp"
+     }
+    },
+    {
+     "tool": "validate_plan",
+     "args": {
+      "constraints": {},
+      "items": [
+       {
+        "id": "1797B",
+        "reason": "A step‑up on constructive greedy techniques."
+       },
+       {
+        "id": "1872E",
+        "reason": "A step‑up on binary search and bitmask DP."
+       },
+       {
+        "id": "2238C",
+        "reason": "A warm‑up on DFS DP on trees."
+       },
+       {
+        "id": "2195E",
+        "reason": "A stretch on advanced DFS DP strategies."
+       }
+      ]
+     }
+    },
+    {
+     "tool": "save_plan",
+     "args": {}
+    }
+   ],
+   "code_calls": 1,
+   "outcome": "saved",
+   "error": null,
+   "steps": 4,
+   "rejected_calls": 0,
+   "nudges": 0,
+   "tokens": 9657,
+   "latency_ms": 2871,
+   "final_text": "Saved 4 problems, easiest first, rated 1100-1500. Tags: constructive algorithms x1, dp x3. Difficulty: normal (+0 to +200 around each tag's level).",
+   "steps_log": [
+    {
+     "user": "Upsolve 2 from my backlog and add 2 new dp problems.\n\nFixed constraints: problems: exactly 4; 2 of them from the user's upsolve backlog (call get_upsolve_backlog; any topic and level), the rest must practise the focus tags; focus tags: dp"
+    },
+    {
+     "call": "get_tag_profile",
+     "args": "{}"
+    },
+    {
+     "result": "{\"rating\":1400,\"tags\":[{\"tag\":\"geometry\",\"skill\":1392,\"attempts\":7,\"abandon_rate\":0.29},{\"tag\":\"strings\",\"skill\":1398,\"attempts\":32,\"abandon_rate\":0.0},{\"tag\":\"dfs and similar\",\"skill\":1398,\"attempts\":3,\"abandon_rate\":0.33},{\"tag\":\"flows\",\"skill\":1399,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"probabilities\",\"skill\":1400,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"matrices\",\"skill\":1401,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"dsu\",\"skill\":1402,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"ternary search\",\"skill\":1404,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"graphs\",\"skill\":1404,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"shortest paths\",\"skill\":1406,\"attempts\":2,\"abandon_rate\":0.0},{\"tag\":\"hashing\",\"skill\":1407,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"trees\",\"skill\":1409,\"attempts\":5,\"abandon_rate\":0.2},{\"tag\":\"combinatorics\",\"skill\":1412,\"attempts\":17,\"abandon_rate\":0.18},{\"tag\":\"dp\",\"skill\":1415,\"attempts\":26,\"abandon_rate\":0.12},{\"tag\":\"games\",\"skill\":1418,\"attempts\":9,\"abandon_rate\":0.0},{\"tag\":\"two pointers\",\"skill\":1424,\"attempts\":20,\"abandon_rate\":0.05},{\"tag\":\"binary search\",\"skill\":1434,\"attempts\":19,\"abandon_rate\":0.11},{\"tag\":\"bitmasks\",\"skill\":1438,\"attempts\":21,\"abandon_rate\":0.05},{\"tag\":\"sortings\",\"skill\":1440,\"attempts\":42,\"abandon_rate\":0.02},{\"tag\":\"number theory\",\"skill\":1441,\"attempts\":27,\"abandon_rate\":0.0},{\"tag\":\"brute force\",\"skill\":1443,\"attempts\":54,\"abandon_rate\":0.02},{\"tag\":\"implementation\",\"skill\":1454,\"attempts\":103,\"abandon_rate\":0.02},{\"tag\":\"data structures\",\"skill\":1457,\"attempts\":22,\"abandon_rate\":0.09},{\"tag\":\"constructive algorithms\",\"skill\":1464,\"attempts\":61,\"abandon_rate\":0.03},{\"tag\":\"math\",\"skill\":1471,\"attempts\":122,\"abandon_rate\":0.05},{\"tag\":\"greedy\",\"skill\":1510,\"attempts\":130,\"abandon_rate\":0.02}]}"
+    },
+    {
+     "call": "get_upsolve_backlog",
+     "args": "{\"limit\":2}"
+    },
+    {
+     "result": "{\"total\":6,\"items\":[{\"id\":\"1797B\",\"rating\":1100,\"tags\":[\"constructive algorithms\",\"greedy\"],\"last_tried\":\"2023-09-11\"},{\"id\":\"1872E\",\"rating\":1500,\"tags\":[\"binary search\",\"bitmasks\",\"data structures\",\"dp\"],\"last_tried\":\"2023-09-07\"}]}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"count\":2,\"tag\":\"dp\"}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2238C\",\"name\":\"Village Guilds\",\"rating\":1400,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":0,\"score\":2.82},{\"id\":\"2195E\",\"name\":\"Idiot First Search\",\"rating\":1500,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":100,\"score\":2.77}]}"
+    },
+    {
+     "call": "validate_plan",
+     "args": "{\"constraints\":{},\"items\":[{\"id\":\"1797B\",\"reason\":\"A step‑up on constructive greedy techniques.\"},{\"id\":\"1872E\",\"reason\":\"A step‑up on binary search and bitmask DP.\"},{\"id\":\"2238C\",\"reason\":\"A warm‑up on DFS DP on trees.\"},{\"id\":\"2195E\",\"reason\":\"A stretch on advanced DFS DP strategies.\"}]}"
+    },
+    {
+     "result": "{\"ok\":true,\"errors\":[]}"
+    },
+    {
+     "call": "save_plan",
+     "args": "{}"
+    },
+    {
+     "result": "{\"plan_id\":1,\"items\":4}"
+    }
+   ]
+  },
+  {
+   "case": "p_strings",
+   "kind": "plan",
+   "request": "Only strings.",
+   "must": [
+    "find_problems(tag=strings)",
+    "validate_plan",
+    "save_plan"
+   ],
+   "must_not": [],
+   "passed": false,
+   "failures": [
+    "missing find_problems(tag=strings)"
+   ],
+   "model_calls": [
+    {
+     "tool": "validate_plan",
+     "args": {
+      "items": [
+       {
+        "id": "2074D",
+        "reason": "A warm up on geometry fundamentals before the stretch problem"
+       },
+       {
+        "id": "2074E",
+        "reason": "A stretch on advanced geometry concepts"
+       },
+       {
+        "id": "2190B1",
+        "reason": "A warm up on string manipulation techniques"
+       },
+       {
+        "id": "608B",
+        "reason": "A step up on combinatorial counting strategies"
+       },
+       {
+        "id": "2195E",
+        "reason": "A step up on dynamic programming transitions"
+       }
+      ]
+     }
+    },
+    {
+     "tool": "save_plan",
+     "args": {}
+    }
+   ],
+   "code_calls": 5,
+   "outcome": "saved",
+   "error": null,
+   "steps": 2,
+   "rejected_calls": 0,
+   "nudges": 0,
+   "tokens": 8880,
+   "latency_ms": 8197,
+   "final_text": "Saved 5 problems, easiest first, rated 1400-1600. Tags: geometry x2, strings x1, combinatorics x1, dp x1. Difficulty: normal (+0 to +200 around each tag's level).",
+   "steps_log": [
+    {
+     "user": "Only strings.\n\nFixed constraints: problems: exactly 5; this week's tags and levels (your weakest with 6+ attempts; their problems are loaded; pick each by its gap field): geometry warm-up (gap +0) and stretch (gap +200), strings warm-up (gap +0), combinatorics step-up (gap +100), dp step-up (gap +100)"
+    },
+    {
+     "call": "get_tag_profile",
+     "args": "{}"
+    },
+    {
+     "result": "{\"rating\":1400,\"tags\":[{\"tag\":\"geometry\",\"skill\":1392,\"attempts\":7,\"abandon_rate\":0.29},{\"tag\":\"strings\",\"skill\":1398,\"attempts\":32,\"abandon_rate\":0.0},{\"tag\":\"dfs and similar\",\"skill\":1398,\"attempts\":3,\"abandon_rate\":0.33},{\"tag\":\"flows\",\"skill\":1399,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"probabilities\",\"skill\":1400,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"matrices\",\"skill\":1401,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"dsu\",\"skill\":1402,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"ternary search\",\"skill\":1404,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"graphs\",\"skill\":1404,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"shortest paths\",\"skill\":1406,\"attempts\":2,\"abandon_rate\":0.0},{\"tag\":\"hashing\",\"skill\":1407,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"trees\",\"skill\":1409,\"attempts\":5,\"abandon_rate\":0.2},{\"tag\":\"combinatorics\",\"skill\":1412,\"attempts\":17,\"abandon_rate\":0.18},{\"tag\":\"dp\",\"skill\":1415,\"attempts\":26,\"abandon_rate\":0.12},{\"tag\":\"games\",\"skill\":1418,\"attempts\":9,\"abandon_rate\":0.0},{\"tag\":\"two pointers\",\"skill\":1424,\"attempts\":20,\"abandon_rate\":0.05},{\"tag\":\"binary search\",\"skill\":1434,\"attempts\":19,\"abandon_rate\":0.11},{\"tag\":\"bitmasks\",\"skill\":1438,\"attempts\":21,\"abandon_rate\":0.05},{\"tag\":\"sortings\",\"skill\":1440,\"attempts\":42,\"abandon_rate\":0.02},{\"tag\":\"number theory\",\"skill\":1441,\"attempts\":27,\"abandon_rate\":0.0},{\"tag\":\"brute force\",\"skill\":1443,\"attempts\":54,\"abandon_rate\":0.02},{\"tag\":\"implementation\",\"skill\":1454,\"attempts\":103,\"abandon_rate\":0.02},{\"tag\":\"data structures\",\"skill\":1457,\"attempts\":22,\"abandon_rate\":0.09},{\"tag\":\"constructive algorithms\",\"skill\":1464,\"attempts\":61,\"abandon_rate\":0.03},{\"tag\":\"math\",\"skill\":1471,\"attempts\":122,\"abandon_rate\":0.05},{\"tag\":\"greedy\",\"skill\":1510,\"attempts\":130,\"abandon_rate\":0.02}]}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"geometry\", \"count\": 6}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"strings\", \"count\": 6}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"combinatorics\", \"count\": 6}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"dp\", \"count\": 6}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2074D\",\"name\":\"Counting Points\",\"rating\":1400,\"tags\":[\"brute force\",\"data structures\",\"geometry\",\"implementation\",\"two pointers\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":0,\"score\":2.98},{\"id\":\"1486B\",\"name\":\"Eastern Exhibition\",\"rating\":1500,\"tags\":[\"binary search\",\"geometry\",\"shortest paths\",\"sortings\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":100,\"score\":2.88},{\"id\":\"2074E\",\"name\":\"Empty Triangle\",\"rating\":1600,\"tags\":[\"geometry\",\"interactive\",\"probabilities\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":200,\"score\":3.43},{\"id\":\"1648A\",\"name\":\"Weird Sum\",\"rating\":1400,\"tags\":[\"combinatorics\",\"data structures\",\"geometry\",\"math\",\"matrices\",\"sortings\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":0,\"score\":2.79},{\"id\":\"2072E\",\"name\":\"Do You Love Your Hero and His Two-Hit Multi-Target Attacks?\",\"rating\":1500,\"tags\":[\"binary search\",\"brute force\",\"constructive algorithms\",\"dp\",\"geometry\",\"greedy\",\"math\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":100,\"score\":2.86},{\"id\":\"1971F\",\"name\":\"Circle Perimeter\",\"rating\":1600,\"tags\":[\"binary search\",\"brute force\",\"dfs and similar\",\"geometry\",\"implementation\",\"math\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":200,\"score\":2.92}]}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2190B1\",\"name\":\"Sub-RBS (Easy Version)\",\"rating\":1400,\"tags\":[\"combinatorics\",\"constructive algorithms\",\"dp\",\"greedy\",\"strings\",\"two pointers\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":0,\"score\":2.18},{\"id\":\"1326D1\",\"name\":\"Prefix-Suffix Palindrome (Easy version)\",\"rating\":1500,\"tags\":[\"hashing\",\"string suffix structures\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":100,\"score\":2.2},{\"id\":\"2242D\",\"name\":\"Two Digit Strings\",\"rating\":1600,\"tags\":[\"dp\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":200,\"score\":2.53},{\"id\":\"2013C\",\"name\":\"Password Cracking\",\"rating\":1400,\"tags\":[\"constructive algorithms\",\"interactive\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":0,\"score\":2.13},{\"id\":\"2050E\",\"name\":\"Three Strings\",\"rating\":1500,\"tags\":[\"dp\",\"implementation\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":100,\"score\":2.15},{\"id\":\"1045I\",\"name\":\"Palindrome Pairs\",\"rating\":1600,\"tags\":[\"hashing\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":200,\"score\":2.16}]}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2276D\",\"name\":\"Caveman\",\"rating\":1400,\"tags\":[\"combinatorics\",\"graphs\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":0,\"score\":3.05},{\"id\":\"608B\",\"name\":\"Hamming Distance Sum\",\"rating\":1500,\"tags\":[\"combinatorics\",\"strings\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":100,\"score\":2.64},{\"id\":\"2061C\",\"name\":\"Kevin and Puzzle\",\"rating\":1600,\"tags\":[\"2-sat\",\"combinatorics\",\"dp\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":200,\"score\":2.81},{\"id\":\"2246C\",\"name\":\"0mar and Alternating Sums\",\"rating\":1400,\"tags\":[\"combinatorics\",\"dp\",\"math\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":0,\"score\":2.64},{\"id\":\"2163C\",\"name\":\"Monopati\",\"rating\":1500,\"tags\":[\"brute force\",\"combinatorics\",\"dp\",\"math\",\"two pointers\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":100,\"score\":2.6},{\"id\":\"2241E\",\"name\":\"Fair and Square\",\"rating\":1600,\"tags\":[\"combinatorics\",\"dp\",\"graphs\",\"math\",\"number theory\",\"trees\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":200,\"score\":2.78}]}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2238C\",\"name\":\"Village Guilds\",\"rating\":1400,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":0,\"score\":2.82},{\"id\":\"2195E\",\"name\":\"Idiot First Search\",\"rating\":1500,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":100,\"score\":2.77},{\"id\":\"2070D\",\"name\":\"Tree Jumps\",\"rating\":1600,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":200,\"score\":2.65},{\"id\":\"1830A\",\"name\":\"Copil Copac Draws Trees\",\"rating\":1400,\"tags\":[\"dfs and similar\",\"dp\",\"graphs\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":0,\"score\":2.4},{\"id\":\"2234D\",\"name\":\"XOR, Expression and Two Binary Numbers\",\"rating\":1500,\"tags\":[\"bitmasks\",\"divide and conquer\",\"dp\",\"math\",\"number theory\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":100,\"score\":2.47},{\"id\":\"2167F\",\"name\":\"Tree, TREE!!!\",\"rating\":1600,\"tags\":[\"dfs and similar\",\"dp\",\"math\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":200,\"score\":2.52}]}"
+    },
+    {
+     "call": "validate_plan",
+     "args": "{\"items\":[{\"id\":\"2074D\",\"reason\":\"A warm up on geometry fundamentals before the stretch problem\"},{\"id\":\"2074E\",\"reason\":\"A stretch on advanced geometry concepts\"},{\"id\":\"2190B1\",\"reason\":\"A warm up on string manipulation techniques\"},{\"id\":\"608B\",\"reason\":\"A step up on combinatorial counting strategies\"},{\"id\":\"2195E\",\"reason\":\"A step up on dynamic programming transitions\"}]}"
+    },
+    {
+     "result": "{\"ok\":true,\"errors\":[]}"
+    },
+    {
+     "call": "save_plan",
+     "args": "{}"
+    },
+    {
+     "result": "{\"plan_id\":1,\"items\":5}"
+    }
+   ]
+  },
+  {
+   "case": "p_gibberish",
+   "kind": "plan",
+   "request": "asdfgh",
+   "must": [],
+   "must_not": [],
+   "passed": true,
+   "failures": [],
+   "model_calls": [
+    {
+     "tool": "validate_plan",
+     "args": {
+      "items": [
+       {
+        "id": "2074D",
+        "reason": "A warm up on geometry basics."
+       },
+       {
+        "id": "2074E",
+        "reason": "A stretch challenge to deepen geometry insight."
+       },
+       {
+        "id": "2190B1",
+        "reason": "A warm up on string manipulation techniques."
+       },
+       {
+        "id": "608B",
+        "reason": "A step up problem to sharpen combinatorial reasoning."
+       },
+       {
+        "id": "2195E",
+        "reason": "A step up task to improve dynamic programming skills."
+       }
+      ]
+     }
+    },
+    {
+     "tool": "save_plan",
+     "args": {}
+    }
+   ],
+   "code_calls": 5,
+   "outcome": "saved",
+   "error": null,
+   "steps": 2,
+   "rejected_calls": 0,
+   "nudges": 0,
+   "tokens": 8949,
+   "latency_ms": 13106,
+   "final_text": "Saved 5 problems, easiest first, rated 1400-1600. Tags: geometry x2, strings x1, combinatorics x1, dp x1. Difficulty: normal (+0 to +200 around each tag's level).",
+   "steps_log": [
+    {
+     "user": "asdfgh\n\nFixed constraints: problems: exactly 5; this week's tags and levels (your weakest with 6+ attempts; their problems are loaded; pick each by its gap field): geometry warm-up (gap +0) and stretch (gap +200), strings warm-up (gap +0), combinatorics step-up (gap +100), dp step-up (gap +100)"
+    },
+    {
+     "call": "get_tag_profile",
+     "args": "{}"
+    },
+    {
+     "result": "{\"rating\":1400,\"tags\":[{\"tag\":\"geometry\",\"skill\":1392,\"attempts\":7,\"abandon_rate\":0.29},{\"tag\":\"strings\",\"skill\":1398,\"attempts\":32,\"abandon_rate\":0.0},{\"tag\":\"dfs and similar\",\"skill\":1398,\"attempts\":3,\"abandon_rate\":0.33},{\"tag\":\"flows\",\"skill\":1399,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"probabilities\",\"skill\":1400,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"matrices\",\"skill\":1401,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"dsu\",\"skill\":1402,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"ternary search\",\"skill\":1404,\"attempts\":1,\"abandon_rate\":0.0},{\"tag\":\"graphs\",\"skill\":1404,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"shortest paths\",\"skill\":1406,\"attempts\":2,\"abandon_rate\":0.0},{\"tag\":\"hashing\",\"skill\":1407,\"attempts\":3,\"abandon_rate\":0.0},{\"tag\":\"trees\",\"skill\":1409,\"attempts\":5,\"abandon_rate\":0.2},{\"tag\":\"combinatorics\",\"skill\":1412,\"attempts\":17,\"abandon_rate\":0.18},{\"tag\":\"dp\",\"skill\":1415,\"attempts\":26,\"abandon_rate\":0.12},{\"tag\":\"games\",\"skill\":1418,\"attempts\":9,\"abandon_rate\":0.0},{\"tag\":\"two pointers\",\"skill\":1424,\"attempts\":20,\"abandon_rate\":0.05},{\"tag\":\"binary search\",\"skill\":1434,\"attempts\":19,\"abandon_rate\":0.11},{\"tag\":\"bitmasks\",\"skill\":1438,\"attempts\":21,\"abandon_rate\":0.05},{\"tag\":\"sortings\",\"skill\":1440,\"attempts\":42,\"abandon_rate\":0.02},{\"tag\":\"number theory\",\"skill\":1441,\"attempts\":27,\"abandon_rate\":0.0},{\"tag\":\"brute force\",\"skill\":1443,\"attempts\":54,\"abandon_rate\":0.02},{\"tag\":\"implementation\",\"skill\":1454,\"attempts\":103,\"abandon_rate\":0.02},{\"tag\":\"data structures\",\"skill\":1457,\"attempts\":22,\"abandon_rate\":0.09},{\"tag\":\"constructive algorithms\",\"skill\":1464,\"attempts\":61,\"abandon_rate\":0.03},{\"tag\":\"math\",\"skill\":1471,\"attempts\":122,\"abandon_rate\":0.05},{\"tag\":\"greedy\",\"skill\":1510,\"attempts\":130,\"abandon_rate\":0.02}]}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"geometry\", \"count\": 6}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"strings\", \"count\": 6}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"combinatorics\", \"count\": 6}"
+    },
+    {
+     "call": "find_problems",
+     "args": "{\"tag\": \"dp\", \"count\": 6}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2074D\",\"name\":\"Counting Points\",\"rating\":1400,\"tags\":[\"brute force\",\"data structures\",\"geometry\",\"implementation\",\"two pointers\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":0,\"score\":2.98},{\"id\":\"1486B\",\"name\":\"Eastern Exhibition\",\"rating\":1500,\"tags\":[\"binary search\",\"geometry\",\"shortest paths\",\"sortings\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":100,\"score\":2.88},{\"id\":\"2074E\",\"name\":\"Empty Triangle\",\"rating\":1600,\"tags\":[\"geometry\",\"interactive\",\"probabilities\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":200,\"score\":3.43},{\"id\":\"1648A\",\"name\":\"Weird Sum\",\"rating\":1400,\"tags\":[\"combinatorics\",\"data structures\",\"geometry\",\"math\",\"matrices\",\"sortings\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":0,\"score\":2.79},{\"id\":\"2072E\",\"name\":\"Do You Love Your Hero and His Two-Hit Multi-Target Attacks?\",\"rating\":1500,\"tags\":[\"binary search\",\"brute force\",\"constructive algorithms\",\"dp\",\"geometry\",\"greedy\",\"math\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":100,\"score\":2.86},{\"id\":\"1971F\",\"name\":\"Circle Perimeter\",\"rating\":1600,\"tags\":[\"binary search\",\"brute force\",\"dfs and similar\",\"geometry\",\"implementation\",\"math\"],\"matched_tag\":\"geometry\",\"tag_skill\":1392,\"gap\":200,\"score\":2.92}]}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2190B1\",\"name\":\"Sub-RBS (Easy Version)\",\"rating\":1400,\"tags\":[\"combinatorics\",\"constructive algorithms\",\"dp\",\"greedy\",\"strings\",\"two pointers\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":0,\"score\":2.18},{\"id\":\"1326D1\",\"name\":\"Prefix-Suffix Palindrome (Easy version)\",\"rating\":1500,\"tags\":[\"hashing\",\"string suffix structures\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":100,\"score\":2.2},{\"id\":\"2242D\",\"name\":\"Two Digit Strings\",\"rating\":1600,\"tags\":[\"dp\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":200,\"score\":2.53},{\"id\":\"2013C\",\"name\":\"Password Cracking\",\"rating\":1400,\"tags\":[\"constructive algorithms\",\"interactive\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":0,\"score\":2.13},{\"id\":\"2050E\",\"name\":\"Three Strings\",\"rating\":1500,\"tags\":[\"dp\",\"implementation\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":100,\"score\":2.15},{\"id\":\"1045I\",\"name\":\"Palindrome Pairs\",\"rating\":1600,\"tags\":[\"hashing\",\"strings\"],\"matched_tag\":\"strings\",\"tag_skill\":1398,\"gap\":200,\"score\":2.16}]}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2276D\",\"name\":\"Caveman\",\"rating\":1400,\"tags\":[\"combinatorics\",\"graphs\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":0,\"score\":3.05},{\"id\":\"608B\",\"name\":\"Hamming Distance Sum\",\"rating\":1500,\"tags\":[\"combinatorics\",\"strings\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":100,\"score\":2.64},{\"id\":\"2061C\",\"name\":\"Kevin and Puzzle\",\"rating\":1600,\"tags\":[\"2-sat\",\"combinatorics\",\"dp\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":200,\"score\":2.81},{\"id\":\"2246C\",\"name\":\"0mar and Alternating Sums\",\"rating\":1400,\"tags\":[\"combinatorics\",\"dp\",\"math\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":0,\"score\":2.64},{\"id\":\"2163C\",\"name\":\"Monopati\",\"rating\":1500,\"tags\":[\"brute force\",\"combinatorics\",\"dp\",\"math\",\"two pointers\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":100,\"score\":2.6},{\"id\":\"2241E\",\"name\":\"Fair and Square\",\"rating\":1600,\"tags\":[\"combinatorics\",\"dp\",\"graphs\",\"math\",\"number theory\",\"trees\"],\"matched_tag\":\"combinatorics\",\"tag_skill\":1412,\"gap\":200,\"score\":2.78}]}"
+    },
+    {
+     "result": "{\"difficulty\":\"normal\",\"problems\":[{\"id\":\"2238C\",\"name\":\"Village Guilds\",\"rating\":1400,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":0,\"score\":2.82},{\"id\":\"2195E\",\"name\":\"Idiot First Search\",\"rating\":1500,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":100,\"score\":2.77},{\"id\":\"2070D\",\"name\":\"Tree Jumps\",\"rating\":1600,\"tags\":[\"dfs and similar\",\"dp\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":200,\"score\":2.65},{\"id\":\"1830A\",\"name\":\"Copil Copac Draws Trees\",\"rating\":1400,\"tags\":[\"dfs and similar\",\"dp\",\"graphs\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":0,\"score\":2.4},{\"id\":\"2234D\",\"name\":\"XOR, Expression and Two Binary Numbers\",\"rating\":1500,\"tags\":[\"bitmasks\",\"divide and conquer\",\"dp\",\"math\",\"number theory\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":100,\"score\":2.47},{\"id\":\"2167F\",\"name\":\"Tree, TREE!!!\",\"rating\":1600,\"tags\":[\"dfs and similar\",\"dp\",\"math\",\"trees\"],\"matched_tag\":\"dp\",\"tag_skill\":1415,\"gap\":200,\"score\":2.52}]}"
+    },
+    {
+     "call": "validate_plan",
+     "args": "{\"items\":[{\"id\":\"2074D\",\"reason\":\"A warm up on geometry basics.\"},{\"id\":\"2074E\",\"reason\":\"A stretch challenge to deepen geometry insight.\"},{\"id\":\"2190B1\",\"reason\":\"A warm up on string manipulation techniques.\"},{\"id\":\"608B\",\"reason\":\"A step up problem to sharpen combinatorial reasoning.\"},{\"id\":\"2195E\",\"reason\":\"A step up task to improve dynamic programming skills.\"}]}"
+    },
+    {
+     "result": "{\"ok\":true,\"errors\":[]}"
+    },
+    {
+     "call": "save_plan",
+     "args": "{}"
+    },
+    {
+     "result": "{\"plan_id\":1,\"items\":5}"
+    }
+   ]
+  }
+ ]
+}

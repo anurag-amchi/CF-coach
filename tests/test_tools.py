@@ -690,6 +690,25 @@ def test_find_problems_skips_problems_offered_under_another_tag(monkeypatch):
     assert ctx.offered["1753E"].tag == "greedy"
 
 
+def test_find_problems_skips_the_backlog_only_when_backlog_problems_were_asked(monkeypatch):
+    """"2 from my backlog + 2 new dp": a search that returned a backlog problem would label it
+    dp, and validate_plan would no longer count it as a backlog item (#125)."""
+    running = fake_plan_data(monkeypatch)
+    seen = {}
+
+    def fake_select(problems, solved, *args, **kwargs):
+        seen["solved"] = solved
+        return []
+
+    monkeypatch.setattr(tools, "select_candidates", fake_select)
+    backlog = [BacklogItem(1900, "A", 1400, ("dp",), NOW)]
+    for asked, skipped in ((2, True), (None, False)):
+        ctx = ToolContext("me", session=None, now=TODAY, running_contests=running,
+                          backlog_count=asked, _backlog=backlog)
+        find_problems(ctx, FindProblemsInput(tag="dp"))
+        assert ((1900, "A") in seen["solved"]) is skipped
+
+
 # ---------- the week's levels: a ladder from easy to hard (decision #44) ----------
 
 def test_untried_tags_are_ranked_by_problems_in_the_rating_band():

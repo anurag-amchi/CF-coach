@@ -281,10 +281,15 @@ def taken_by_other_tags(ctx: ToolContext, tag: str | None) -> set[tuple[int, str
 def find_problems(ctx: ToolContext, args: FindProblemsInput) -> FindProblemsOut:
     problems = ctx.problems()
     check_tags(([args.tag] if args.tag else []) + args.avoid_tags, all_tags(problems))
+    # skipped like solved ones: already offered under another tag
+    skip = ctx.solved() | taken_by_other_tags(ctx, args.tag)
+    if ctx.backlog_count:
+        # "2 from my backlog + 2 new dp": new means not from the backlog. A search tag would
+        # also stop a backlog problem from counting as one in plan_errors (#125)
+        skip |= {(b.contest_id, b.idx) for b in ctx.backlog()}
     candidates = select_candidates(
         problems,
-        # skipped like solved ones: already offered under another tag
-        ctx.solved() | taken_by_other_tags(ctx, args.tag),
+        skip,
         ctx.profile(),
         ctx.get_running_contests(),
         STRATEGIES[args.strategy](),
