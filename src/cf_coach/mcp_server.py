@@ -123,7 +123,7 @@ def start_plan(contexts: Contexts, handle: str, count: int | None = None,
     focus, avoid = list(focus_tags or []), list(avoid_tags or [])
     request = PlanRequest(intent="plan", count=count, hours=hours, focus_tags=focus,
                           avoid_tags=avoid, difficulty=difficulty, running_contest=False,
-                          backlog=backlog)
+                          backlog=backlog, new_count=None)     # count is the total here
     ctx = contexts.start(handle, plan_limits(request))
     try:
         with contextlib.redirect_stdout(sys.stderr):

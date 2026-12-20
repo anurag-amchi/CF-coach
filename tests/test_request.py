@@ -5,7 +5,7 @@ import pytest
 from cf_coach.agent.llm import ScriptedLLM, scripted_reply
 from cf_coach.agent.request import (
     DEFAULT_COUNT, EMPTY, PlanRequest, check_reply, merge_flags, parse_request, plan_limits,
-    read_request, request_schema,
+    read_request, request_schema, topic_only,
 )
 from cf_coach.agent.tools import ToolError
 
@@ -22,7 +22,7 @@ def test_a_good_reply_is_used_as_it_is():
     r = parse_request(llm, "Challenge me: 3 hard dp problems.", TAGS)
     assert r.request == PlanRequest(intent="plan", count=3, hours=None, focus_tags=["dp"],
                                     avoid_tags=[], difficulty="harder", running_contest=False,
-                                    backlog=None)
+                                    backlog=None, new_count=None)
     assert r.warnings == []
     assert len(llm.seen) == 1
 
@@ -84,7 +84,7 @@ def test_check_reply_needs_every_field():
 def test_flags_win_and_avoided_tags_from_both_count():
     text = PlanRequest(intent="plan", count=3, hours=10, focus_tags=["dp"],
                        avoid_tags=["graphs", "geometry"], difficulty="easier",
-                       running_contest=False, backlog=None)
+                       running_contest=False, backlog=None, new_count=None)
     merged = merge_flags(text, hours=4, avoid_tags=["geometry"], difficulty="harder")
     assert (merged.hours, merged.difficulty) == (4, "harder")
     assert merged.avoid_tags == ["geometry", "graphs"]
@@ -93,7 +93,7 @@ def test_flags_win_and_avoided_tags_from_both_count():
 
 def test_no_flags_keep_the_text():
     text = PlanRequest(intent="plan", count=None, hours=6, focus_tags=[], avoid_tags=["dp"],
-                       difficulty="harder", running_contest=True, backlog=None)
+                       difficulty="harder", running_contest=True, backlog=None, new_count=None)
     assert merge_flags(text, hours=None, avoid_tags=[], difficulty=None) == text
 
 
@@ -163,7 +163,7 @@ def test_adjust_keeps_the_old_settings_unless_the_text_changes_them():
     old = SavedConstraints(hours=5, avoid_tags=["geometry"], difficulty="harder")
     said = PlanRequest(intent="question", count=2, hours=None, focus_tags=["dp"],
                        avoid_tags=["strings"], difficulty=None,      # "add 2 dp, no strings"
-                       running_contest=False, backlog=None)
+                       running_contest=False, backlog=None, new_count=None)
     lim = adjust_limits(said, old)
     assert lim["intent"] == "plan"
     assert lim["count"] is None and lim["focus_tags"] == []          # no "exactly 2 dp" rule
@@ -196,3 +196,53 @@ def test_a_backlog_of_zero_is_not_valid():
     import pytest
     with pytest.raises(ValueError):
         PlanRequest.model_validate(EMPTY.model_dump() | {"backlog": 0})
+
+
+# ---------- what the parser can't be trusted with (decision #126) ----------
+
+KNOWN = TAGS | {"strings", "number theory", "2-sat", "math"}
+
+
+@pytest.mark.parametrize("text, tag", [
+    ("Only strings.", "strings"), ("strings", "strings"), ("just Number Theory, please!", "number theory"),
+    ("some more 2-SAT problems", "2-sat"),
+    ("no strings", None), ("only strings and math", None), ("asdfgh", None), ("only", None),
+    ("strings?", None), ("3 hard strings problems", None),       # more than a topic: the parser's job
+])
+def test_a_message_that_is_only_a_tag(text, tag):
+    assert topic_only(text, KNOWN) == tag
+
+
+def test_a_topic_the_parser_missed_becomes_the_focus():
+    """Live, the model read "Only strings." as a question or as no topic, 3 times of 4."""
+    llm = ScriptedLLM([reply_json(intent="question")])
+    r = parse_request(llm, "Only strings.", KNOWN).request
+    assert (r.intent, r.focus_tags) == ("plan", ["strings"])
+
+
+def test_the_topic_rule_never_changes_tags_the_parser_found():
+    llm = ScriptedLLM([reply_json(avoid_tags=["strings"])])
+    r = parse_request(llm, "strings", KNOWN).request
+    assert (r.focus_tags, r.avoid_tags) == ([], ["strings"])
+
+
+@pytest.mark.parametrize("said, total", [
+    ({"backlog": 2, "new_count": 2, "count": 4}, 4),
+    ({"backlog": 2, "new_count": 2, "count": 2}, 4),             # the misread that failed live
+    ({"backlog": 2, "new_count": 2}, 4),
+    ({"backlog": 2, "count": 5}, 5),                             # "5 problems, 2 from my backlog"
+    ({"backlog": 8}, 8),                                         # not the default 5
+    ({"backlog": 2, "focus_tags": ["dp"]}, DEFAULT_COUNT),       # "2 from my backlog and some dp"
+    ({"backlog": 8, "focus_tags": ["dp"]}, 8),
+    ({"backlog": 15, "new_count": 15}, 20),                      # a plan's largest size
+    ({"new_count": 3}, 3),                                       # "3 new dp problems"
+    ({"new_count": 3, "count": 4}, 4),
+    ({}, DEFAULT_COUNT),
+])
+def test_code_adds_up_the_plan_size(said, total):
+    assert plan_limits(EMPTY.model_copy(update=said))["count"] == total
+
+
+def test_hours_alone_still_set_no_count():
+    assert plan_limits(EMPTY.model_copy(update={"hours": 4}))["count"] is None
+    assert plan_limits(EMPTY.model_copy(update={"hours": 4, "backlog": 2}))["count"] is None

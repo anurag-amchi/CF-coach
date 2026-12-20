@@ -2,7 +2,7 @@
 
     "Challenge me: 3 hard dp problems."
     -> PlanRequest(intent="plan", count=3, hours=None, focus_tags=["dp"], avoid_tags=[],
-                   difficulty="harder", running_contest=False, backlog=None)
+                   difficulty="harder", running_contest=False, backlog=None, new_count=None)
 
 Why a separate step: limits that exist only in the text ("4 hours", "3 problems", "hard")
 were prompt rules the model could ignore (#33). Once they are fields, code enforces them:
@@ -19,7 +19,8 @@ A bad reply gets one retry with the error. If it still fails, or the call itself
 parse_request returns EMPTY plus a warning, so a run is never blocked by the parser.
 
 Run (parses the eval requests live):  uv run python -m cf_coach.agent.request
-Design reasons: docs/decisions.md #37, #38, #120 (running_contest), #124 (backlog).
+Design reasons: docs/decisions.md #37, #38, #120 (running_contest), #124 (backlog),
+#126 (topic_only, plan_size: what code does because the model got it wrong).
 """
 
 import time
@@ -50,10 +51,13 @@ class PlanRequest(BaseModel):
     # focus / band rules for those items (#124)
     backlog: int | None = Field(ge=1, le=20, description="How many problems they want from "
                                 "their upsolve backlog.")
+    # apart from the backlog number, so code does the sum, not the model (#126, plan_size)
+    new_count: int | None = Field(ge=1, le=20, description="How many new problems they want "
+                                  "on top of the backlog ones.")
 
 
 EMPTY = PlanRequest(intent="plan", count=None, hours=None, focus_tags=[], avoid_tags=[],
-                    difficulty=None, running_contest=False, backlog=None)
+                    difficulty=None, running_contest=False, backlog=None, new_count=None)
 
 SYSTEM_PROMPT = """You read one message sent to a Codeforces practice coach and fill in a JSON object.
 Fill in only what the user said; use null or [] for anything they did not say.
@@ -73,9 +77,15 @@ Fill in only what the user said; use null or [] for anything they did not say.
 - backlog: how many problems they want from their upsolve backlog (contest problems they
   tried and never solved: "upsolve", "my backlog", "problems I failed"). If they want backlog
   problems but give no number, use their count, or 5 if they give none. null if they don't
-  mention it. Upsolving is not a tag: don't put it in focus_tags."""
+  mention it. Upsolving is not a tag: don't put it in focus_tags.
+- new_count: only when they ask for backlog problems and also name a number of new ones
+  ("1 from my backlog plus 3 new greedy": backlog 1, new_count 3). Otherwise null."""
 
 MAX_ATTEMPTS = 2
+MAX_COUNT = 20         # the largest plan, as in PlanRequest.count
+
+# words that add nothing to a message that is only a topic ("just graphs, please")
+FILLER = {"only", "just", "please", "some", "more", "problem", "problems"}
 
 
 @dataclass
@@ -107,6 +117,18 @@ def check_reply(text: str | None, known_tags: set[str]) -> PlanRequest:
     return request
 
 
+def topic_only(text: str, known_tags: set[str]) -> str | None:
+    """The tag, when the message is nothing but one CF tag and filler words; else None.
+
+    Live, the model often found no topic in "Only strings.": "strings" is an everyday word
+    too, and three prompt changes didn't help (#126). "no strings", "strings and math" and
+    "strings?" say more than a topic, so they stay the parser's job.
+    """
+    words = [w.strip(".,!;:\"'()") for w in text.lower().split()]
+    topic = " ".join(w for w in words if w and w not in FILLER)
+    return topic if topic in known_tags else None
+
+
 def parse_request(llm: LLM, text: str, known_tags: set[str]) -> ParseResult:
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": text}]
     schema = request_schema(known_tags)
@@ -121,7 +143,11 @@ def parse_request(llm: LLM, text: str, known_tags: set[str]) -> ParseResult:
         result.input_tokens += reply.input_tokens
         result.output_tokens += reply.output_tokens
         try:
-            result.request = check_reply(reply.text, known_tags)
+            request = check_reply(reply.text, known_tags)
+            if not request.focus_tags and not request.avoid_tags:
+                if tag := topic_only(text, known_tags):
+                    request = request.model_copy(update={"intent": "plan", "focus_tags": [tag]})
+            result.request = request
             return result
         except ValueError as e:
             error = str(e)
@@ -155,17 +181,34 @@ def read_request(llm: LLM, session, text: str, hours: int | None, avoid_tags: li
     return merge_flags(parsed.request, hours, avoid_tags, difficulty), parsed
 
 
+def plan_size(request: PlanRequest) -> int | None:
+    """How many problems the plan has. None = they gave only hours (or asked a question).
+
+    "Upsolve 2 from my backlog and add 2 new dp problems" came back as count 4 in one run and
+    2 in the next (#126). Now the model reports the parts and code adds them up.
+    """
+    count, backlog, new = request.count, request.backlog, request.new_count
+    if request.intent != "plan":
+        return count
+    if backlog and new:
+        return min(backlog + new, MAX_COUNT)
+    if count is None:
+        count = new                                # "3 new dp problems": no backlog, so a count
+    if count is not None or request.hours is not None:
+        return count
+    if backlog:                                    # "upsolve 8": 8; "... and some dp": room for dp
+        return max(backlog, DEFAULT_COUNT) if request.focus_tags else backlog
+    return DEFAULT_COUNT
+
+
 def plan_limits(request: PlanRequest) -> dict:
     """PlanRequest -> the ToolContext fields that enforce it:  ToolContext(..., **plan_limits(r))."""
     from cf_coach.agent.schemas import PlanConstraints
-    count = request.count
-    if count is None and request.hours is None and request.intent == "plan":
-        count = DEFAULT_COUNT
     return {"intent": request.intent,
             "user_constraints": PlanConstraints(hours=request.hours,
                                                 avoid_tags=list(request.avoid_tags)),
             "difficulty": request.difficulty or "normal",
-            "count": count,
+            "count": plan_size(request),
             "focus_tags": list(request.focus_tags),
             "asked_running_contest": request.running_contest,
             "backlog_count": request.backlog if request.intent == "plan" else None}
